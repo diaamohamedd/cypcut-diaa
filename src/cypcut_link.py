@@ -122,6 +122,22 @@ def windows() -> tuple[str, str]:
     return result[0], result[1]
 
 
+def last_opened(title: str, log: str) -> str:
+    """Path of the drawing open in CypCut, from its log; empty when that is not certain."""
+    lines = [line.split("Open Files:", 1)[1].strip() for line in log.splitlines() if "Open Files:" in line]
+    if not lines:
+        return ""
+    path = lines[-1].replace("\\\\", "\\")
+    shown = re.match(r"(.+\.(?:dxf|lxd|dwg|plt|ai|nc|g))\b.* - CypCut", title, re.I)
+    if shown and shown[1].lower() != re.split(r"[\\/]", path)[-1].lower():
+        return ""       # saved under another name, or another drawing was started since
+    return path
+
+
+def current_file() -> str:
+    return last_opened(*windows())
+
+
 def open_file(path: Path, exe: str, wait: float = 6.0) -> dict:
     if os.name != "nt":
         raise ValueError("CypCut can only be opened on Windows.")

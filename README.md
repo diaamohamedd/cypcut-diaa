@@ -16,7 +16,15 @@ An MCP server that lets Claude draw, nest and prepare DXF files for laser cuttin
 1. [نزّل cypcut.diaa.mcpb / Download](https://github.com/diaamohamedd/cypcut-diaa/raw/main/cypcut.diaa.mcpb) ودوس عليه مرتين، وبعدها Install.
 2. اختار الفولدر اللي فيه ملفات DXF بتاعتك.
 3. افتح CypCut عادي (مش Run as administrator).
-4. اكتب لـ Claude: `إعدادات 1 على flange.dxf، 8 قطع`
+4. افتح رسمتك في CypCut من نفس الفولدر، واكتب لـ Claude:
+
+```
+إعدادات 1
+```
+
+هياخد الرسمة المفتوحة، ويجهز منها 8 قطع، ويفتح النتيجة في CypCut.
+
+Open your drawing in CypCut from that folder and type `إعدادات 1` or `settings 1`.
 
 الملفات الجديدة بتتحفظ في فولدر `output` جوه نفس الفولدر، والأصلي مابيتغيرش.
 
@@ -24,6 +32,7 @@ An MCP server that lets Claude draw, nest and prepare DXF files for laser cuttin
 
 | | |
 |---|---|
+| Quantity | 8 |
 | Lead in | Line, 6 mm, 90° |
 | Lead out | None |
 | Micro joint | 2 × 3 mm, outer contour, opposite |
@@ -32,7 +41,7 @@ An MCP server that lets Claude draw, nest and prepare DXF files for laser cuttin
 | Sheet | 1500 × 3000 mm, from bottom right |
 | Sort | Bottom to top |
 
-الأرقام دي بداية، مش مناسبة لكل خامة وتخانة. تقدر تقول `إعدادات 1 بس التعويض 0.1`، أو `احفظ دي باسم إعدادات 2`.
+الأرقام دي بداية، مش مناسبة لكل خامة وتخانة. تقدر تقول `إعدادات 1 بس 20 قطعة` أو `إعدادات 1 بس التعويض 0.1`، أو `احفظ دي باسم إعدادات 2`.
 
 ## حدود الأداة / Limits
 

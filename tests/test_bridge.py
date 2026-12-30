@@ -195,7 +195,7 @@ def test_preset_one_equals_typed_settings():
 
 
 def test_call_overrides_preset():
-    r = s.create_drawing("p", [plate()], s.Process(kerf=0.1), s.Sheet(width=1000, height=2000), preset="1", open_in_cypcut=False)
+    r = s.create_drawing("p", [plate(quantity=1)], s.Process(kerf=0.1), s.Sheet(width=1000, height=2000), preset="1", open_in_cypcut=False)
     c = s.read_drawing(r["files"][0]["file_path"])["contours"][-1]
     assert c["kerf_mm"] == 0.1 and c["lead_in"]["length_mm"] == 6 and c["bbox"][2] == 990
     r = s.create_drawing("p", [plate()], preset="1", use_sheet=False, open_in_cypcut=False)
@@ -215,3 +215,25 @@ def test_extension_settings(tmp_path, monkeypatch):
     c = s.load_config()
     assert c["output_dir"] == tmp_path / "رسومات" / "output" and c["exe"] == ""
     assert Path(s.create_drawing("x", [plate()], preset="1", open_in_cypcut=False)["files"][0]["file_path"]).parent == c["output_dir"]
+
+
+def test_settings_name_alone_uses_the_open_drawing(cfg, tmp_path, monkeypatch):
+    monkeypatch.setenv("CYPCUT_DRAWINGS", str(tmp_path / "d"))
+    out = s.load_config()["output_dir"]
+    one = s.create_drawing("one", [plate(quantity=1)], open_in_cypcut=False)["files"][0]["file_path"]
+    mine = tmp_path / "d" / "my part.dxf"
+    mine.write_bytes(Path(one).read_bytes())
+    monkeypatch.setattr(cypcut_link, "current_file", lambda: str(mine))
+    r = s.create_drawing(preset="إعدادات 1", open_in_cypcut=False)["files"][0]
+    assert r["parts"] == {"my part": 8} and Path(r["file_path"]) == out / "my part_x8.dxf"
+    for bad in (r["file_path"], "", "/elsewhere/a.dxf", str(mine.with_suffix(".lxd"))):
+        monkeypatch.setattr(cypcut_link, "current_file", lambda: bad)
+        with pytest.raises(ValueError): s.create_drawing(preset="إعدادات 1", open_in_cypcut=False)
+
+
+def test_open_drawing_from_log_and_title():
+    log = "(1/1 1:1:1)Open Files:C:\\a\\old.dxf\n(1/1 1:1:2)Open Files:C:\\\\a\\\\lanos wast.dxf\n(1/1 1:1:3)Completed"
+    app = "CypCut Laser Cutting System6.3.731.8(Demo)"
+    want = "C:\\a\\lanos wast.dxf"
+    assert cypcut_link.last_opened(app, log) == want == cypcut_link.last_opened("lanos wast.dxf - " + app, log)
+    assert cypcut_link.last_opened("other.dxf - " + app, log) == "" == cypcut_link.last_opened(app, "")

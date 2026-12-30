@@ -35,7 +35,9 @@ mcp = FastMCP("cypcut-bridge", instructions=(
     "Files are never overwritten: a number is added to the name and the result gives the real path. "
     "Every change opens as a new file in CypCut, so edits the user made by hand are seen only after "
     "they save them. When the user names saved settings (for example 'إعدادات 1' or 'settings 1'), pass that "
-    "name as `preset`; list_presets shows them. If the quantity is not given, ask for it. Machine actions (Start, Frame, Laser, Jog) and cutting parameters are not available."))
+    "name as `preset`; list_presets shows them. If the user "
+    "writes only the name of saved settings, call create_drawing with just `preset`: it uses the drawing that is "
+    "open in CypCut and the saved quantity. Do not ask for a file or quantity first. Machine actions (Start, Frame, Laser, Jog) and cutting parameters are not available."))
 
 
 class Strict(BaseModel):
@@ -115,7 +117,7 @@ class Part(Strict):
     bolt_circles: list[BoltCircle] = []
     source_dxf: str | None = Field(None, description="Use the parts of this DXF instead of outline/cutouts; "
                                    "their lead, kerf and micro-joint data is kept")
-    quantity: int = Field(1, ge=1, le=2000)
+    quantity: int | None = Field(None, ge=1, le=2000, description="Default: the quantity of the preset, or 1")
 
 
 class Lead(Strict):
@@ -281,6 +283,28 @@ def use_preset(name: str | None, cfg, process, sheet=None, sort=None, gap=None):
     return process, sheet, sort or "left_to_right", gap
 
 
+def saved_quantity(name: str | None, cfg) -> int:
+    return next((v.get("quantity") or 1 for n, v in all_presets(cfg).items() if name and key(n) == key(name)), 1)
+
+
+def open_drawing(cfg: dict[str, Any]) -> Path:
+    """The original drawing that the user has open in CypCut."""
+    name = cypcut_link.current_file()
+    if not name:
+        raise ValueError("Could not tell which drawing is open in CypCut. Ask the user to open it there, "
+                         "or to name the DXF file.")
+    if Path(name).suffix.lower() != ".dxf":
+        raise ValueError(f"{name} is not a DXF file. Ask the user to save it as DXF from CypCut and open that.")
+    try:
+        path = find_file(name, cfg)
+    except ValueError as exc:
+        raise ValueError(f"The open drawing is {name}. {exc}. Ask the user to put it in the drawings folder.") from None
+    if path.is_relative_to(cfg["output_dir"]):
+        raise ValueError(f"{path.name} was already prepared by this tool, so its parts would be multiplied again. "
+                         "Ask the user which original drawing to use.")
+    return path
+
+
 def tally(notes: list[str]) -> list[str]:
     return [f"{t} ({n} times)" if n > 1 else t for t, n in Counter(notes).items()]
 
@@ -301,7 +325,7 @@ def cypcut_status() -> dict[str, Any]:
 
 
 @mcp.tool(annotations=WRITE)
-def create_drawing(filename: str, parts: list[Part], process: Process | None = None,
+def create_drawing(filename: str | None = None, parts: list[Part] | None = None, process: Process | None = None,
                    sheet: Sheet | None = None, gap: float | None = None,
                    sort: Literal["left_to_right", "bottom_to_top"] | None = None,
                    preset: str | None = None, use_sheet: bool = True, open_in_cypcut: bool = True) -> dict[str, Any]:
@@ -313,12 +337,20 @@ def create_drawing(filename: str, parts: list[Part], process: Process | None = N
     by default 5 mm or enough for the leads, whichever is larger. `sort` is the cutting order of the parts;
     within a row, bottom_to_top starts from the sheet corner that parts are nested from.
     `preset` loads saved settings by name; anything else given here replaces that part of the preset.
+    Without `parts` the drawing now open in CypCut is used, as it was last saved.
     Set `use_sheet` to false to ignore the sheet of a preset.
     """
     cfg, notes = load_config(), []
     process, sheet, sort, gap = use_preset(preset, cfg, process, sheet, sort, gap)
     if not use_sheet:
         sheet = None
+    saved = saved_quantity(preset, cfg)
+    if not parts:
+        path = open_drawing(cfg)
+        parts = [Part(name=path.stem, source_dxf=str(path))]
+        filename = filename or f"{path.stem}_x{saved}"
+    parts = [p if p.quantity else p.model_copy(update={"quantity": saved}) for p in parts]
+    filename = filename or f"{parts[0].name}_x{parts[0].quantity}"
     settings = process.settings() if process else {}
     groups = []       # (name, contours moved to origin, w, h, quantity)
     for part in parts:
@@ -508,7 +540,7 @@ def list_presets() -> dict[str, Any]:
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
 def save_preset(name: str, process: Process, sheet: Sheet | None = None,
                 sort: Literal["left_to_right", "bottom_to_top"] | None = None, gap: float | None = None,
-                description: str = "", replace: bool = False) -> dict[str, Any]:
+                quantity: int | None = None, description: str = "", replace: bool = False) -> dict[str, Any]:
     """Save settings under a name so any chat can use them. Give the complete settings.
 
     An existing name is changed only when `replace` is true; ask the user before doing that.
@@ -528,6 +560,10 @@ def save_preset(name: str, process: Process, sheet: Sheet | None = None,
         entry["sort"] = sort
     if gap is not None:
         entry["gap"] = gap
+    if quantity is not None:
+        if not 1 <= quantity <= 2000:
+            raise ValueError("quantity must be between 1 and 2000.")
+        entry["quantity"] = quantity
     mine[name.strip()] = entry
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_suffix(".tmp")
