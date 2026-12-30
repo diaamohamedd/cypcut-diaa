@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "cypcut-diaa",
   "display_name": "CypCut Diaa",
-  "version": "2.1.0",
+  "version": "3.0.0",
   "description": "Draw, edit, nest and prepare laser-cutting files, then open them in CypCut.",
   "long_description": "اكتب لـ Claude بالعربي أو الإنجليزي، وهو يجهز الرسمة (Lead وMicro Joint وCompensate وRing Cut وSeal وتبريد وRef وترتيب ورص على اللوح) ويفتحها في CypCut. مفيش أي أمر لتشغيل الماكينة أو الليزر.\n\nUnofficial tool, not made or endorsed by Friendess. Tested with CypCut 6.3.731.",
   "author": {
@@ -29,8 +29,12 @@
   },
   "tools": [
     {
-      "name": "plan_a",
-      "description": "Run \"plan a\" on the drawing open in CypCut"
+      "name": "cypcut_settings",
+      "description": "Apply a filled-in settings list to the drawing open in CypCut"
+    },
+    {
+      "name": "cypcut_form",
+      "description": "Show the blank settings list"
     },
     {
       "name": "cypcut_status",
@@ -47,14 +51,6 @@
     {
       "name": "list_files",
       "description": "List drawings"
-    },
-    {
-      "name": "list_presets",
-      "description": "List saved settings"
-    },
-    {
-      "name": "save_preset",
-      "description": "Save settings under a name"
     },
     {
       "name": "open_in_cypcut",
@@ -97,6 +93,5 @@
     "laser",
     "dxf",
     "nesting"
-  ],
-  "tools_generated": true
+  ]
 }

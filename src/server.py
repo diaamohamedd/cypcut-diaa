@@ -34,17 +34,34 @@ MAX_CONTOURS = 5000
 MAX_LISTED = 60
 KINDS = (".dxf", ".lxd")
 LAYER_FILE = "layers.lxd"
+OPENED: set[str] = set()       # drawings the user had open in CypCut, which may be in any folder
+
+FORM = """Lead in: --
+Lead out: --
+Lead Pos: --
+Micro Joint: --
+Gap / Over / Seal: --
+Compensate: --
+Cooling Point: --
+Ring Cut: --
+Fillet: --
+Scale: --
+Ref: --
+Sort: --
+Array: --
+Quantity: --
+Sheet: --
+Layer: --"""
 
 mcp = FastMCP("cypcut-bridge", instructions=(
     "Prepares laser-cutting drawings for CypCut. All sizes are millimetres; convert cm first. "
-    "'plan a' and other saved names are presets: when the user writes only such a name, call create_drawing with "
-    "just `preset`. It uses the drawing open in CypCut and the saved quantity; do not ask for a file first. "
-    "Numbers the user adds ('plan a lead 10 compensation 0.3') replace only those settings: any lead length or "
-    "compensation is accepted. Without a file name, every tool works on the drawing open in CypCut, from any folder. "
-    "The CypCut ribbon is covered: Lead, Lead Pos, Compensate, Outer/Inner, Ring Cut, Micro Joint, Seal/Gap/Over/"
-    "Multi-turn, Cooling Point, Ref, Sort and Layer number through `process`, `ref` and `sort`; Clear, Reverse, "
-    "Scale, Transform, Fillet, Release, Bridge, Array, Optimize and drawing tools through edit_drawing operations; "
-    "Nest and Coedge through create_drawing; Measure through measure. Flying Cutting and Group are not available. "
+    "The usual way to work is a list the user fills in ('Lead in: 3 mm', 'Compensate: 0.2', 'Array: 4 x 2'): pass the "
+    "filled lines to cypcut_settings. When the user only says 'cypcut' or asks for the list, call cypcut_form and show "
+    "it. Every number comes from the user: never fill in a value of your own, and leave out lines that are empty, "
+    "missing or '--'. Without a file name, every tool works on the drawing open in CypCut, from any folder. "
+    "Other ribbon commands: Outer/Inner, Multi-turn, Reverse, Clear, Transform, Release, Bridge, circular Array, "
+    "Optimize and drawing tools through edit_drawing; new parts, Nest and Coedge through create_drawing; Measure "
+    "through measure. Flying Cutting and Group are not available. "
     "Files are never overwritten: a number is added to the name. Every change opens as a new file, so edits made by "
     "hand are seen only after the user saves them. Machine actions (Start, Frame, Laser, Jog) and cutting "
     "parameters (speed, power, gas) are not available. Pass on the notes in the result, above all the one about "
@@ -168,7 +185,7 @@ class Part(Strict):
     bolt_circles: list[BoltCircle] = []
     source_file: str | None = Field(None, description="Use the parts of this DXF or LXD instead of outline/cutouts; "
                                     "their lead, kerf and micro-joint data is kept")
-    quantity: int | None = Field(None, ge=1, le=2000, description="Default: the quantity of the preset, or 1")
+    quantity: int | None = Field(None, ge=1, le=2000, description="Default 1")
 
 
 class Lead(Strict):
@@ -347,6 +364,8 @@ def pick(name: str | None, cfg: dict[str, Any], original=False) -> Path:
     """The named drawing, or the one open in CypCut."""
     if not name:
         return open_drawing(cfg, original)
+    if name in OPENED and Path(name).is_file():
+        return Path(name)
     current = cypcut_link.current_file()
     if current and name.lower() in (current.lower(), re.split(r"[\\/]", current)[-1].lower()):
         return open_drawing(cfg)
@@ -393,61 +412,6 @@ def tally(notes: list[str]) -> list[str]:
     return [f"{t} ({n} times)" if n > 1 else t for t, n in Counter(notes).items()]
 
 
-# ---------------------------------------------------------------- saved settings
-
-def key(name: str) -> str:
-    """Compare names ignoring spaces, letter case, Arabic digits and hamza/taa spelling."""
-    text = name.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩أإآىة", "0123456789ااايه"))
-    text = re.sub(r"[\s_\-ـ\u064b-\u0652]+", "", text).lower()
-    return re.sub(r"^(الاعدادات|اعدادات|اعداد|settings|setting|preset)", "", text)
-
-
-def user_presets(cfg: dict[str, Any]) -> Path:
-    return cfg["output_dir"] / "presets.json"
-
-
-def all_presets(cfg: dict[str, Any]) -> dict[str, Any]:
-    """Built-in settings first; the user's own file wins when a name is in both."""
-    out: dict[str, Any] = {}
-    for path in (BASE_DIR / "presets.json", user_presets(cfg)):
-        if path.is_file():
-            try:
-                extra = json.loads(path.read_text(encoding="utf-8-sig"))
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"{path} is not valid JSON: {exc}") from exc
-            for name, value in extra.items():
-                for old in [n for n in out if key(n) == key(name)]:
-                    del out[old]
-                out[name] = value
-    return out
-
-
-def merge(base: dict, new: dict) -> dict:
-    """`new` wins; inside lead_in and the like only the given parts change."""
-    return {**base, **{k: merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
-                       for k, v in new.items()}}
-
-
-def use_preset(name: str | None, cfg, process, sheet=None, sort=None, gap=None, ref=None):
-    """Return (process, sheet, sort, gap, ref); values given in the call replace those in the preset."""
-    if name:
-        presets = all_presets(cfg)
-        found = next((v for n, v in presets.items() if key(n) == key(name)), None)
-        if found is None:
-            raise ValueError(f"No saved settings called {name!r}. Saved: {', '.join(presets) or 'none'}.")
-        process = Process(**merge(found.get("process", {}), process.model_dump(exclude_unset=True) if process else {}))
-        if found.get("sheet"):
-            sheet = Sheet(**{**found["sheet"], **(sheet.model_dump(exclude_unset=True) if sheet else {})})
-        sort = sort or found.get("sort")
-        gap = found.get("gap") if gap is None else gap
-        ref = ref or found.get("ref")
-    return process, sheet, sort, gap, ref
-
-
-def saved_quantity(name: str | None, cfg) -> int:
-    return next((v.get("quantity") or 1 for n, v in all_presets(cfg).items() if name and key(n) == key(name)), 1)
-
-
 def open_drawing(cfg: dict[str, Any], original=False) -> Path:
     """The drawing the user has open in CypCut, from any folder."""
     name = cypcut_link.current_file()
@@ -462,6 +426,7 @@ def open_drawing(cfg: dict[str, Any], original=False) -> Path:
     if path.stat().st_size > 20 * 1024 * 1024:
         raise ValueError("The file is larger than the 20 MB limit.")
     path = path.resolve()
+    OPENED.add(str(path))
     if original and path.is_relative_to(cfg["output_dir"]):
         raise ValueError(f"{path.name} was already prepared by this tool, so its parts would be multiplied again. "
                          "Ask the user which original drawing to use.")
@@ -534,29 +499,25 @@ def check(outer, inner):
 @mcp.tool(annotations=WRITE)
 def create_drawing(filename: str | None = None, parts: list[Part] | None = None, process: Process | None = None,
                    sheet: Sheet | None = None, gap: float | None = None, sort: Sort | None = None,
-                   ref: Ref | None = None, preset: str | None = None, use_sheet: bool = True,
+                   ref: Ref | None = None,
                    coedge_columns: int | None = None, quantity: int | None = None,
                    file_format: Format = "lxd", open_in_cypcut: bool = True) -> dict[str, Any]:
     """Draw parts or take them from a drawing, add cutting data, nest or array them, and open them in CypCut.
 
-    `preset` loads saved settings by name; anything else given here replaces that part of the preset.
     Without `parts` the drawing now open in CypCut is used, as it was last saved. `quantity` is the number of
     copies for parts that do not give their own.
     Without `sheet` all copies are laid out in rows in one file. With `sheet` parts are nested by their
     bounding rectangles (not true-shape) and each sheet becomes its own file; only the first is opened.
-    Set `use_sheet` to false to ignore the sheet of a preset. Holes are always cut before their outline.
+    Holes are always cut before their outline.
     `gap` is the space between parts; by default 5 mm or enough for the leads, whichever is larger.
     `sort` is the cutting order of the parts (rows begin on the Ref side); `ref` is the docking point.
     `coedge_columns` cuts one rectangular part in a grid of that many columns with shared lines.
     lxd keeps Ref and order; use dxf only when asked.
     """
     cfg, notes = load_config(), []
-    process, sheet, sort, gap, ref = use_preset(preset, cfg, process, sheet, sort, gap, ref)
-    if not use_sheet:
-        sheet = None
     if quantity is not None and not 1 <= quantity <= 2000:
         raise ValueError("quantity must be between 1 and 2000.")
-    saved = quantity or saved_quantity(preset, cfg)
+    saved = quantity or 1
     if not parts:
         path = open_drawing(cfg, original=True)
         parts = [Part(name=path.stem, source_file=str(path))]
@@ -589,8 +550,6 @@ def create_drawing(filename: str | None = None, parts: list[Part] | None = None,
         if cd.get(contours[-1].tech, "CornerRing", []):
             reach = max(reach, settings["ring_cut"]["size"] if settings.get("ring_cut") else 8)
     if coedge_columns:
-        if sheet and preset:
-            sheet = None
         return finish_coedge(groups, coedge_columns, settings, sheet, ref, filename, cfg, file_format, source, notes,
                              open_in_cypcut)
     default_gap = max(5.0, reach + 1)
@@ -833,16 +792,15 @@ def run_op(op: Op, contours: list, chosen: list, notes: list) -> list:
 @mcp.tool(annotations=WRITE)
 def edit_drawing(file_path: str | None = None, operations: list[Op] = [], process: Process | None = None,
                  apply_to: Literal["all", "outer", "inner"] | list[int] = "all", sort: Sort | None = None,
-                 ref: Ref | None = None, preset: str | None = None, new_filename: str | None = None,
+                 ref: Ref | None = None, new_filename: str | None = None,
                  file_format: Format = "lxd", open_in_cypcut: bool = True) -> dict[str, Any]:
     """Run ribbon commands on a drawing and open the result as a new file; the original stays as it is.
 
     Without `file_path` it works on the drawing open in CypCut, as last saved. `operations` run in order; indexes
     always mean the numbers from read_drawing of the original file. Then `process` changes only the settings given,
-    on `apply_to`. `preset` loads the process, sort and ref of saved settings by name (not its sheet or quantity).
+    on `apply_to`.
     """
     cfg, notes = load_config(), []
-    process, _, sort, _, ref = use_preset(preset, cfg, process, None, sort, None, ref)
     path = pick(file_path, cfg)
     contours, warn, old_ref = read_contours(path)
     names: dict[int, list] = {i: [c] for i, c in enumerate(contours)}    # original index -> contours it became
@@ -909,47 +867,107 @@ def list_files() -> dict[str, Any]:
 
 
 @mcp.tool(annotations=READ)
-def list_presets() -> dict[str, Any]:
-    """List the saved settings that can be used by name in create_drawing and edit_drawing."""
-    return {"presets": all_presets(load_config())}
+def cypcut_form() -> str:
+    """CypCut laser cutting: the blank settings list. Call when the user writes "cypcut" or asks for the list.
 
-
-@mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
-def save_preset(name: str, process: Process, sheet: Sheet | None = None,
-                sort: Sort | None = None, ref: Ref | None = None, gap: float | None = None,
-                quantity: int | None = None, description: str = "", replace: bool = False) -> dict[str, Any]:
-    """Save settings under a name so any chat can use them. Give the complete settings.
-
-    An existing name is changed only when `replace` is true; ask the user before doing that.
+    Show the list exactly as returned, in a code block, and tell the user in their language: copy it, replace -- with
+    any value, and leave -- on lines that should not change. Suggest no values.
     """
-    cfg = load_config()
-    if not name.strip() or not key(name) or len(name) > 60:
-        raise ValueError("Give the settings a short name, for example 'plan b'.")
-    if any(key(n) == key(name) for n in all_presets(cfg)) and not replace:
-        raise ValueError(f"{name!r} already exists. Ask the user before replacing it.")
-    path = user_presets(cfg)
-    mine = json.loads(path.read_text(encoding="utf-8-sig")) if path.is_file() else {}
-    mine = {n: v for n, v in mine.items() if key(n) != key(name)}
-    entry: dict[str, Any] = {"description": description, "process": process.model_dump(exclude_unset=True)}
-    if sheet:
-        entry["sheet"] = sheet.model_dump()
-    if sort:
-        entry["sort"] = sort
-    if ref:
-        entry["ref"] = ref
-    if gap is not None:
-        entry["gap"] = gap
-    if quantity is not None:
-        if not 1 <= quantity <= 2000:
-            raise ValueError("quantity must be between 1 and 2000.")
-        entry["quantity"] = quantity
-    mine[name.strip()] = entry
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(mine, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
-    return {"saved": name.strip(), "file": str(path),
-            "note": f"Usable now as preset. After Claude is restarted, writing just {name.strip()!r} is enough."}
+    return FORM
+
+
+@mcp.tool(annotations=WRITE)
+def cypcut_settings(
+        lead_in: float | None = Field(None, ge=0, le=1000, description="Lead in: length in mm; 0 = none"),
+        lead_in_type: Literal["line", "arc", "line_arc"] = Field("line", description="Only if the user names a type"),
+        lead_in_angle: float = Field(90, ge=0, le=180, description="Only if the user gives an angle"),
+        lead_out: float | None = Field(None, ge=0, le=1000, description="Lead out: length in mm; 0 = no"),
+        lead_out_type: Literal["line", "arc", "line_arc"] = "line",
+        lead_out_angle: float = Field(90, ge=0, le=180),
+        lead_position: Literal["edge_middle", "corner"] | list[float] | None = Field(
+            None, description="Lead Pos: edge_middle, corner, or [x, y] in the drawing"),
+        micro_joint_length: float | None = Field(None, ge=0, le=100, description="Micro Joint: mm; 0 removes them"),
+        micro_joint_count: int | None = Field(None, ge=0, le=100, description="Joints on each contour, spread evenly"),
+        micro_joints_on: Literal["outer", "inner", "all"] = "outer",
+        seal: Literal["none", "lead_seal", "gap", "over", "multi_turn"] | None = Field(
+            None, description="Gap / Over / Seal; 'Gap: no' = none"),
+        seal_size: float | None = Field(None, gt=0, le=100, description="gap, over: mm. multi_turn: turns"),
+        compensate: float | None = Field(None, ge=0, le=100, description="Compensate: mm; 0 removes it"),
+        compensate_side: Literal["auto", "inner", "outer"] | None = Field(None, description="auto: holes shrink and "
+                                                                          "outlines grow"),
+        compensate_corner: Literal["right_angle", "round"] | None = None,
+        cooling_every: float | None = Field(None, ge=0, description="Cooling Point: one every this many mm; 0 removes"),
+        ring_cut: float | None = Field(None, ge=0, le=200, description="Ring Cut: loop size in mm; 0 removes"),
+        fillet: float | None = Field(None, gt=0, description="Fillet: radius in mm on all straight corners"),
+        scale: float | None = Field(None, gt=0, le=1000, description="Scale: factor, 2 = twice the size"),
+        ref: Ref | None = None, sort: Sort | None = None,
+        array_columns: int | None = Field(None, ge=1, le=500, description="Array: columns"),
+        array_rows: int | None = Field(None, ge=1, le=500, description="Array: rows"),
+        quantity: int | None = Field(None, ge=1, le=2000, description="Quantity of parts, instead of an array"),
+        spacing: float | None = Field(None, ge=0, le=1000, description="Space between parts in mm"),
+        sheet_width: float | None = Field(None, gt=0), sheet_height: float | None = Field(None, gt=0),
+        layer: int | None = Field(None, ge=1, le=15),
+        file_path: str | None = Field(None, description="Only when the user names a file")) -> dict[str, Any]:
+    """CypCut laser cutting: apply a filled-in settings list to the drawing open in CypCut and open the result.
+
+    Use it when the user writes lines such as "Lead in: 3 mm", "Lead out: no", "Micro Joint: 3 mm, 2", "Compensate:
+    0.2", "Ref: bottom right", "Sort: bottom to top", "Array: 4 x 2", in any language or order, one line or many.
+    Pass only what the user wrote; leave out empty lines and "--". Never choose a number for the user: if a line lacks
+    one that is needed, ask for it. With `sheet_width` and `sheet_height` the parts are nested on that sheet.
+    The original file stays as it is.
+    """
+    if (micro_joint_length is None) != (micro_joint_count is None) and 0 not in (micro_joint_length, micro_joint_count):
+        raise ValueError("Micro Joint needs a length and a count. Ask the user for the missing one.")
+    if seal in ("gap", "over", "multi_turn") and seal_size is None:
+        raise ValueError(f"{seal} needs a size. Ask the user for it.")
+    if (sheet_width is None) != (sheet_height is None):
+        raise ValueError("The sheet needs a width and a height. Ask the user for the missing one.")
+    if compensate is None and (compensate_side or compensate_corner):
+        raise ValueError("Compensate needs a size. Ask the user for it.")
+    array = (array_columns or 1) * (array_rows or 1) > 1
+    if array and (quantity or sheet_width):
+        raise ValueError("Use either an array (columns x rows) or a quantity on a sheet. Ask the user which one.")
+
+    def lead(size, kind, angle):
+        return None if size is None else Lead(type="none") if size == 0 else Lead(type=kind, length=size, angle=angle)
+    given: dict[str, Any] = {
+        "lead_in": lead(lead_in, lead_in_type, lead_in_angle), "lead_out": lead(lead_out, lead_out_type, lead_out_angle),
+        "start": lead_position, "seal": seal, "kerf": compensate, "kerf_mode": compensate_side,
+        "kerf_corner": compensate_corner, "cooling_every": cooling_every, "layer": layer,
+        "ring_cut": None if ring_cut is None else RingCut(size=ring_cut)}
+    if seal_size is not None:
+        given["seal_size"] = seal_size
+    if 0 in (micro_joint_length, micro_joint_count):
+        given["micro_joints"], given["micro_joints_on"] = 0, "all"
+    elif micro_joint_count:
+        given |= {"micro_joints": micro_joint_count, "micro_joint_length": micro_joint_length,
+                  "micro_joints_on": micro_joints_on}
+    process = Process(**{k: v for k, v in given.items() if v is not None})
+    changes = []
+    if scale:
+        changes.append(Op(do="scale", factor=scale))
+    if fillet:
+        changes.append(Op(do="fillet", radius=fillet))
+    if not (process.model_fields_set or changes or array or quantity or sheet_width or ref or sort):
+        raise ValueError("The list is empty. Show cypcut_form and ask the user to fill in at least one line.")
+    path = pick(file_path, load_config())
+    room = spacing if spacing is not None else max(5.0, (lead_in or 0) + 1, (lead_out or 0) + 1, (ring_cut or 0) + 1)
+    if not (quantity or sheet_width):
+        if array:
+            changes.append(Op(do="array", columns=array_columns or 1, rows=array_rows or 1, dx=room, dy=room))
+        return edit_drawing(str(path), changes, process, sort=sort, ref=ref)
+    if changes:
+        # Shape the part first, then nest the shaped part. The step in between is not opened.
+        step = edit_drawing(str(path), changes, new_filename=f"{safe_stem(path.stem)}_part", open_in_cypcut=False)
+        source = step["file_path"]
+    else:
+        source = str(path)
+    sheet = Sheet(width=sheet_width, height=sheet_height) if sheet_width else None
+    if sheet and ref and ref.endswith("right"):
+        sheet.corner = "bottom_right"
+    count = quantity or 1
+    return create_drawing(f"{safe_stem(path.stem)}_x{count}", [Part(name=path.stem, source_file=source, quantity=count)],
+                          process, sheet, spacing, sort or "as_is", ref)
 
 
 def try_open(path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -966,39 +984,5 @@ def open_in_cypcut(file_path: str) -> dict[str, Any]:
     return cypcut_link.open_file(find_file(file_path, cfg, KINDS), cfg["exe"])
 
 
-def plan_tool(name: str, about: str):
-    def run(quantity: int | None = None, file_path: str | None = None, process: Process | None = None,
-            sheet: Sheet | None = None, sort: Sort | None = None, ref: Ref | None = None) -> dict[str, Any]:
-        parts = [Part(name=re.split(r"[\\/]", file_path)[-1].rsplit(".", 1)[0], source_file=file_path)] if file_path else None
-        return create_drawing(parts=parts, process=process, sheet=sheet, sort=sort, ref=ref, preset=name,
-                              quantity=quantity)
-    text = (f"CypCut laser cutting: run the user's saved settings \"{name}\" on the drawing open in CypCut and open the "
-            f"result there. Call this right away when the user writes \"{name}\", even as the whole message, in any "
-            "chat and any language. It is a command, not an unfinished message: ask nothing first. It makes a new file "
-            "and leaves the original alone. Pass only what the user changes, for example quantity=20 or "
-            f"process={{\"lead_in\": {{\"length\": 10}}, \"kerf\": 0.3}}; file_path only if they name a file. {about}")
-    return run, text
-
-
-def register_plans() -> list[str]:
-    """Give every saved setting its own tool, because chats see tool names before any other instructions."""
-    try:
-        presets = all_presets(load_config())
-    except (OSError, ValueError) as exc:
-        logging.warning("Saved settings were not read: %s", exc)
-        presets = json.loads((BASE_DIR / "presets.json").read_text(encoding="utf-8"))
-    taken, made = {t.name for t in mcp._tool_manager.list_tools()}, []
-    for name, value in list(presets.items())[:20]:
-        tool = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
-        if not tool or tool in taken:
-            continue        # for example a name in Arabic letters: it still works through `preset`
-        run, text = plan_tool(name, str(value.get("description", ""))[:300])
-        mcp.add_tool(run, name=tool, description=text, annotations=WRITE)
-        taken.add(tool)
-        made.append(tool)
-    return made
-
-
 if __name__ == "__main__":
-    register_plans()
     mcp.run(transport="stdio")

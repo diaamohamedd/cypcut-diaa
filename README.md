@@ -17,31 +17,63 @@ An MCP server that lets Claude draw, edit, nest and prepare laser-cutting files,
 1. [نزّل cypcut.diaa.mcpb / Download](https://github.com/diaamohamedd/cypcut-diaa/raw/main/cypcut.diaa.mcpb) ودوس عليه مرتين، وبعدها Install.
 2. اختار فولدر للرسومات. الملفات الجديدة بتتحفظ في `output` جواه.
 3. افتح CypCut عادي (مش Run as administrator)، وافتح فيه أي رسمة DXF أو LXD من أي فولدر.
-4. اكتب لـ Claude:
+4. اكتب لـ Claude كلمة `cypcut` عشان يديك القايمة، أو انسخها من هنا.
+
+## القايمة / The list
+
+حط أي قيمة مكان `--`. السطر اللي يفضل `--` أو تمسحه مابيتغيرش. مفيش أرقام جاهزة، كل القيم منك.
+
+Copy the list and replace `--` with any value. Lines left as `--`, or removed, change nothing.
 
 ```
-plan a
+CypCut
+Lead in: --
+Lead out: --
+Lead Pos: --
+Micro Joint: --
+Gap / Over / Seal: --
+Compensate: --
+Cooling Point: --
+Ring Cut: --
+Fillet: --
+Scale: --
+Ref: --
+Sort: --
+Array: --
+Quantity: --
+Sheet: --
+Layer: --
 ```
 
-هياخد الرسمة المفتوحة، ويجهز منها 8 قطع، ويفتح النتيجة. الأصلي مابيتغيرش.
-لو Claude مافهمش، اكتب `cypcut plan a`. If Claude does not recognise it, type `cypcut plan a`.
+مثال (الأرقام للتوضيح بس / example values only):
 
-## plan a
+```
+CypCut
+Lead in: 3 mm
+Lead out: no
+Micro Joint: 2 mm, 2
+Compensate: 0.2
+Ref: bottom right
+Sort: bottom to top
+Array: 4 x 2
+```
 
-| | |
+الأداة بتشتغل على الرسمة المفتوحة في CypCut وتفتح النتيجة كملف جديد، والأصلي مابيتغيرش.
+
+| السطر | تكتب إيه |
 |---|---|
-| Quantity | 8 |
-| Lead in | Line, 6 mm, 90° |
-| Lead out | None |
-| Micro joint | 2 × 3 mm, outer contour, opposite |
-| Compensation | 0.25 mm, inner shrinks, outer expands |
-| Cooling points | every 100 mm of cut |
-| Ref | Bottom right |
-| Sort | Bottom to top |
-| Sheet | 1500 × 3000 mm |
-
-كل رقم بيتغير بالكلام: `plan a بس lead 10 والتعويض 0.3 و20 قطعة`، أو `احفظ دي باسم plan b` (وبعد ما تقفل Claude وتفتحه تكفي كلمة `plan b`).
-الأرقام دي بداية، مش مناسبة لكل خامة وتخانة.
+| Lead in / Lead out | الطول بالمم، أو `no`. ممكن تزود الزاوية والنوع: `3 mm, 90, line` أو `arc` |
+| Lead Pos | `corner` أو `middle` |
+| Micro Joint | الطول والعدد: `2 mm, 2`. على الإطار الخارجي إلا لو كتبت `inner` أو `all` |
+| Gap / Over / Seal | `no` أو `gap 1` أو `over 1` أو `seal` |
+| Compensate | القيمة بالمم. الفتحات تصغر والإطار يكبر، إلا لو كتبت `inner` أو `outer` |
+| Cooling Point | نقطة كل كام مم |
+| Ring Cut / Fillet | المقاس بالمم |
+| Scale | `2` يعني الضعف |
+| Ref | زي `bottom right` |
+| Sort | زي `bottom to top` |
+| Array | أعمدة × صفوف، وممكن المسافة: `4 x 2, 10 mm` |
+| Quantity / Sheet | العدد، ومقاس اللوح: `1500 x 3000`. بدل Array |
 
 ## الأوامر / Commands
 

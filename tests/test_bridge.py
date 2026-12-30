@@ -182,51 +182,11 @@ def test_cypcut_sample_has_one_cooling_point():
     assert s.read_drawing("sample.dxf")["contours"][2]["cooling_points"] == 1
 
 
-def test_preset_one_equals_typed_settings():
-    typed = s.create_drawing("t", [plate(quantity=8)], s.Process(lead_in=s.Lead(length=6), lead_out=s.Lead(type="none"), kerf=.25,
-        micro_joints=2, micro_joint_length=3, cooling_every=100), s.Sheet(width=1500, height=3000, corner="bottom_right"),
-        sort="bottom_to_top", open_in_cypcut=False)["files"][0]["file_path"]
-    for name in ("Plan A", "plan_a", "PLANA"):
-        got = s.create_drawing("p", [plate(quantity=8)], preset=name, open_in_cypcut=False)["files"][0]["file_path"]
-        assert s.read_drawing(got)["contours"] == s.read_drawing(typed)["contours"]
-    with pytest.raises(ValueError): s.create_drawing("p", [plate()], preset="plan z", open_in_cypcut=False)
-
-
-def test_call_overrides_preset():
-    r = s.create_drawing("p", [plate(quantity=1)], s.Process(kerf=0.1), s.Sheet(width=1000, height=2000), preset="plan a", open_in_cypcut=False)
-    c = s.read_drawing(r["files"][0]["file_path"])["contours"][-1]
-    assert c["kerf_mm"] == 0.1 and c["lead_in"]["length_mm"] == 6 and c["bbox"][2] == 990
-    r = s.create_drawing("p", [plate()], preset="plan a", use_sheet=False, open_in_cypcut=False)
-    assert "overall_size_mm" in r["files"][0]
-
-
-def test_save_preset():
-    s.save_preset("plan b", s.Process(kerf=0.3))
-    with pytest.raises(ValueError): s.save_preset("Plan B", s.Process(kerf=0.4))
-    s.save_preset("plan b", s.Process(kerf=0.4), replace=True)
-    p = s.list_presets()["presets"]
-    assert len(p) == 2 and p["plan b"]["process"] == {"kerf": 0.4}
-
-
 def test_extension_settings(tmp_path, monkeypatch):
     monkeypatch.setenv("CYPCUT_DRAWINGS", str(tmp_path / "رسومات")); monkeypatch.setenv("CYPCUT_EXE", "${user_config.cypcut_exe}")
     c = s.load_config()
     assert c["output_dir"] == tmp_path / "رسومات" / "output" and c["exe"] == ""
-    assert Path(s.create_drawing("x", [plate()], preset="plan a", open_in_cypcut=False)["files"][0]["file_path"]).parent == c["output_dir"]
-
-
-def test_settings_name_alone_uses_the_open_drawing(cfg, tmp_path, monkeypatch):
-    monkeypatch.setenv("CYPCUT_DRAWINGS", str(tmp_path / "d"))
-    out = s.load_config()["output_dir"]
-    one = s.create_drawing("one", [plate(quantity=1)], file_format="dxf", open_in_cypcut=False)["files"][0]["file_path"]
-    mine = tmp_path / "d" / "my part.dxf"
-    mine.write_bytes(Path(one).read_bytes())
-    monkeypatch.setattr(cypcut_link, "current_file", lambda: str(mine))
-    r = s.create_drawing(preset="plan a", open_in_cypcut=False)["files"][0]
-    assert r["parts"] == {"my part": 8} and Path(r["file_path"]) == out / "my part_x8.lxd"
-    for bad in (r["file_path"], "", "/elsewhere/a.dxf", str(mine.with_suffix(".dwg"))):
-        monkeypatch.setattr(cypcut_link, "current_file", lambda: bad)
-        with pytest.raises(ValueError): s.create_drawing(preset="plan a", open_in_cypcut=False)
+    assert Path(s.create_drawing("x", [plate()], open_in_cypcut=False)["files"][0]["file_path"]).parent == c["output_dir"]
 
 
 def test_open_drawing_from_log_and_title():
@@ -301,13 +261,6 @@ def test_layer_parameters_are_copied_or_reported(cfg, tmp_path, monkeypatch):
     r = s.edit_drawing("x.lxd", open_in_cypcut=False); assert 'WorkSpeed="99"' in Path(r["file_path"]).read_text(encoding="utf-8")
     monkeypatch.setenv("CYPCUT_DRAWINGS", str(tmp_path / "d")); s.load_config(); (tmp_path / "d" / "layers.lxd").write_bytes((cfg / "x.lxd").read_bytes())
     r, _ = one(); assert 'WorkSpeed="99"' in Path(r["files"][0]["file_path"]).read_text(encoding="utf-8")
-
-
-def test_any_lead_and_compensation_on_top_of_plan_a():
-    r = s.create_drawing("p", [plate()], s.Process(lead_in=dict(length=12), kerf=1.7), preset="plan a", open_in_cypcut=False)
-    c = load(r["files"][0]["file_path"]); d = cd.describe(c[2], 0)
-    assert d["lead_in"] == {"type": "line", "angle_deg": 90, "length_mm": 12, "radius_mm": 1} and d["kerf_mm"] == 1.7
-    assert len(c) == 24 and r["ref"] == "bottom_right" and d["cooling_points"] == 5
 
 
 def test_open_drawing_from_any_folder(tmp_path, monkeypatch):
@@ -417,21 +370,60 @@ def test_measure():
     assert m["cut_length_mm"] == pytest.approx(300 + 20 * math.pi, abs=.1)
 
 
-def test_every_plan_is_a_tool_of_its_own(cfg, monkeypatch):
+def fill(**k):
     import asyncio
-    s.save_preset("Plan B", s.Process(kerf=0.4), quantity=3); s.save_preset("خطة ج", s.Process(kerf=0.4))
-    made = s.register_plans()
-    try:
-        assert made == ["plan_a", "plan_b"]
-        tools = {t.name: t for t in asyncio.run(s.mcp.list_tools())}
-        assert '"plan a"' in tools["plan_a"].description and "process" in tools["plan_a"].inputSchema["properties"]
-        monkeypatch.setattr(s, "try_open", lambda *a: {"opened": True})
-        far = cfg.parent / "part one.dxf"; far.write_bytes(Path(s.create_drawing("one", [plate(quantity=1)], file_format="dxf", open_in_cypcut=False)["files"][0]["file_path"]).read_bytes())
-        monkeypatch.setattr(cypcut_link, "current_file", lambda: str(far))
-        def call(tool, **k): return json.loads(asyncio.run(s.mcp._tool_manager.call_tool(tool, k, convert_result=True))[0][0].text)
-        r = call("plan_a"); assert r["files"][0]["parts"] == {"part one": 8} and r["ref"] == "bottom_right"
-        r = call("plan_a", quantity=20, process={"lead_in": {"length": 10}}); assert r["files"][0]["parts"] == {"part one": 20}
-        assert cd.describe(load(r["files"][0]["file_path"])[2], 0)["lead_in"]["length_mm"] == 10
-        assert call("plan_b")["files"][0]["parts"] == {"part one": 3}
-    finally:
-        for t in made: s.mcp._tool_manager._tools.pop(t, None)
+    return json.loads(asyncio.run(s.mcp._tool_manager.call_tool("cypcut_settings", k, convert_result=True))[0][0].text)
+
+
+@pytest.fixture
+def opened(tmp_path, monkeypatch):
+    """A drawing open in CypCut, outside the drawings folder."""
+    f = tmp_path / "far away"; f.mkdir(); f = f / "my part.dxf"
+    f.write_bytes(Path(s.create_drawing("one", [plate()], file_format="dxf", open_in_cypcut=False)["files"][0]["file_path"]).read_bytes())
+    monkeypatch.setattr(cypcut_link, "current_file", lambda: str(f)); monkeypatch.setattr(s, "try_open", lambda *a: {"opened": True})
+    return f
+
+
+def test_only_filled_lines_are_applied(opened):
+    r = fill(lead_in=3); c = load(r["file_path"])
+    assert len(c) == 3 and all(set(cd.describe(x, 0)) <= {"index", "role", "bbox", "size_mm", "diameter_mm", "lead_in"} for x in c)
+    assert {cd.describe(x, 0)["lead_in"]["length_mm"] for x in c} == {3}
+    c = load(fill(compensate=0.37)["file_path"]); assert all(cd.describe(x, 0)["kerf_mm"] == 0.37 and "lead_in" not in cd.describe(x, 0) for x in c)
+    with pytest.raises(Exception, match="empty"): fill()
+
+
+def test_the_whole_list(opened):
+    r = fill(lead_in=6, lead_out=0, micro_joint_length=3, micro_joint_count=2, seal="none", compensate=.25, compensate_side="auto", compensate_corner="right_angle",
+             cooling_every=100, ref="bottom_right", sort="bottom_to_top", array_columns=4, array_rows=2, layer=2)
+    c = load(r["file_path"]); d = cd.describe(c[2], 0); o = [x.bbox() for x in c if x.outer]
+    assert len(o) == 8 and r["ref"] == "bottom_right" and r["overall_size_mm"] == [4 * 200 + 3 * 7, 2 * 100 + 7]
+    assert d["lead_in"]["length_mm"] == 6 and "lead_out" not in d and d["micro_joints_mm"] == [3, 3] and d["cooling_points"] == 5 and d["kerf_mm"] == .25 and d["layer"] == 2
+    assert o[0][1] < o[-1][1] and o[0][0] == max(b[0] for b in o)
+    assert fill(array_columns=2, spacing=0)["overall_size_mm"] == [400, 100]
+
+
+def test_quantity_sheet_and_shape_changes(opened):
+    r = fill(quantity=5, sheet_width=1500, sheet_height=3000, ref="bottom_right", scale=0.5, fillet=5, lead_in=4)
+    c = load(r["files"][0]["file_path"]); o = [x for x in c if x.outer]
+    assert len(o) == 5 and max(x.bbox()[2] for x in o) == pytest.approx(1490) and abs(cd.area(o[0].flat())) == pytest.approx(5000 - 25 * (4 - math.pi), abs=1)
+    assert Path(r["files"][0]["file_path"]).name == "my part_x5.lxd"
+
+
+@pytest.mark.parametrize("bad", [dict(micro_joint_length=3), dict(micro_joint_count=2), dict(seal="gap"), dict(sheet_width=100), dict(array_columns=2, quantity=3), dict(compensate_corner="round")])
+def test_missing_numbers_are_asked_for(opened, bad):
+    with pytest.raises(Exception, match="Ask the user"): fill(**bad)
+
+
+def test_zero_removes(opened):
+    f = fill(lead_in=6, micro_joint_length=3, micro_joint_count=2, compensate=1, cooling_every=50, ring_cut=4)["file_path"]
+    c = load(fill(file_path=f, lead_in=0, micro_joint_length=0, compensate=0, cooling_every=0, ring_cut=0)["file_path"])
+    assert all(set(cd.describe(x, 0)) <= {"index", "role", "bbox", "size_mm", "diameter_mm"} for x in c)
+
+
+def test_form_is_blank():
+    assert all(line.endswith(": --") for line in s.cypcut_form().splitlines()) and "Lead in" in s.cypcut_form()
+
+
+def test_prepared_file_is_not_multiplied_by_accident(cfg, opened, monkeypatch):
+    f = fill(lead_in=3)["file_path"]; monkeypatch.setattr(cypcut_link, "current_file", lambda: f)
+    with pytest.raises(ValueError, match="already prepared"): s.create_drawing(open_in_cypcut=False)
