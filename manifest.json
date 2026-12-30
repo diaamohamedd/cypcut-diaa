@@ -2,7 +2,7 @@
   "manifest_version": "0.4",
   "name": "cypcut-diaa",
   "display_name": "CypCut Diaa",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Draw, edit, nest and prepare laser-cutting files, then open them in CypCut.",
   "long_description": "اكتب لـ Claude بالعربي أو الإنجليزي، وهو يجهز الرسمة (Lead وMicro Joint وCompensate وRing Cut وSeal وتبريد وRef وترتيب ورص على اللوح) ويفتحها في CypCut. مفيش أي أمر لتشغيل الماكينة أو الليزر.\n\nUnofficial tool, not made or endorsed by Friendess. Tested with CypCut 6.3.731.",
   "author": {
@@ -85,7 +85,7 @@
       "win32"
     ],
     "runtimes": {
-      "python": ">=3.10"
+      "python": ">=3.10,<3.14"
     }
   },
   "keywords": [

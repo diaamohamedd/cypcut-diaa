@@ -1,6 +1,6 @@
 [project]
 name = "cypcut-diaa"
-version = "2.0.0"
+version = "2.0.1"
 description = "Prepare laser-cutting drawings for CypCut from Claude"
-requires-python = ">=3.10"
+requires-python = ">=3.10,<3.14"
 dependencies = ["mcp>=1.30.0,<2", "ezdxf==1.4.5"]
