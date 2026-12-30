@@ -195,7 +195,12 @@ def group(values):
 
 
 def param_at(c: Contour, s):
-    """Arc-length position -> CypCut position (vertex index + fraction of that segment)."""
+    """Arc-length position -> CypCut position.
+
+    Polylines: vertex index + fraction of that segment. Circles: fraction of a turn from the lead-in.
+    """
+    if c.circle:
+        return s / c.length() % 1.0
     lens = c.seg_lengths()
     s %= sum(lens)
     for i, n in enumerate(lens):
@@ -206,6 +211,8 @@ def param_at(c: Contour, s):
 
 
 def length_at(c: Contour, pos):
+    if c.circle:
+        return pos % 1.0 * c.length()
     lens = c.seg_lengths()
     i = min(int(pos), len(lens) - 1)
     return sum(lens[:i]) + (pos - int(pos)) * lens[i]
@@ -307,11 +314,31 @@ def set_marks(c: Contour, items):
     c.tech["MicroConnect"] = group(body)
 
 
-def open_circle(c: Contour):
-    """Position units on circles are not known, so marks need a circle written as two exact half arcs."""
-    if c.circle:
-        cx, cy, r = c.circle
-        c.circle, c.pts = None, [(cx + r, cy, 1.0), (cx - r, cy, 1.0)]
+def as_circle(c: Contour):
+    """Turn a polyline of arcs that forms a full circle into a real circle.
+
+    CypCut does this itself on opening, but then drops the compensation and every mark.
+    """
+    if c.circle or not c.closed or not 2 <= len(c.pts) <= 64 or any(abs(p[2]) < 1e-9 for p in c.pts):
+        return c
+    arcs = [bulge_arc(a, b, k) for a, b, k in c.segs() if math.dist(a, b) > 1e-9]
+    if len(arcs) != len(c.pts) or abs(abs(sum(a[4] for a in arcs)) - math.tau) > 1e-3:
+        return c
+    cx, cy, r = arcs[0][:3]
+    if any(math.dist((cx, cy), a[:2]) > 0.005 or abs(a[2] - r) > 0.005 for a in arcs):
+        return c
+    old, total = marks(c), c.length()
+    lead = length_at(c, get(c.tech, "PathStart", [0.0])[0])
+    spots = [((length_at(c, p) - lead) % total / total, size, flag) for p, size, flag in old]
+    c.circle, c.pts = (cx, cy, r), []
+    if "PathStart" in c.tech:
+        c.tech["PathStart"] = [(1040, 0.0)]
+    v = [t for t in c.tech.get("LeadIn", []) if t[0] != 1002]
+    if len(v) > 1:
+        v[1] = (1040, 0.0)
+        c.tech["LeadIn"] = group(v)
+    set_marks(c, spots)
+    return c
 
 
 def set_cooling(c: Contour, every, notes):
@@ -321,7 +348,6 @@ def set_cooling(c: Contour, every, notes):
     if not every or total <= every + 5:
         set_marks(c, keep)
         return
-    open_circle(c)
     lead = length_at(c, get(c.tech, "PathStart", [0.0])[0])
     joints = [((length_at(c, p) - lead) % total, s) for p, s, _ in keep]
     out, i = [], 1
@@ -341,11 +367,10 @@ def set_micro(c: Contour, count, size, notes):
     if not count:
         set_marks(c, cooling)
         return
-    open_circle(c)
     total = c.length()
     if count * size > total / 4:
         raise ValueError(f"{count} micro joints of {size:g} mm do not fit on a {total:.1f} mm contour.")
-    lens, corners, acc = c.seg_lengths(), [], 0.0
+    lens, corners, acc = [] if c.circle else c.seg_lengths(), [], 0.0
     for n in lens:
         corners.append(acc)
         acc += n
@@ -508,6 +533,8 @@ def load(path: Path):
 
     walk(doc.modelspace())
     found += join(loose)
+    for c in found:
+        as_circle(c)
     if scale != 1.0:
         for c in found:
             c.pts = [(x * scale, y * scale, k) for x, y, k in c.pts]

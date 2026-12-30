@@ -237,3 +237,25 @@ def test_open_drawing_from_log_and_title():
     want = "C:\\a\\lanos wast.dxf"
     assert cypcut_link.last_opened(app, log) == want == cypcut_link.last_opened("lanos wast.dxf - " + app, log)
     assert cypcut_link.last_opened("other.dxf - " + app, log) == "" == cypcut_link.last_opened(app, "")
+
+
+def test_circles_with_marks_stay_real_circles():
+    # CypCut 6.3 drops compensation and marks from circles written as arcs; seen on screen 2026-12-30.
+    p = s.Part(outline=s.Shape(type="circle", diameter=200), cutouts=[s.Shape(type="circle", diameter=80)])
+    f = s.create_drawing("f", [p], s.Process(lead_in=s.Lead(), kerf=.25, micro_joints=2, micro_joint_length=3, cooling_every=100),
+                         open_in_cypcut=False)["files"][0]["file_path"]
+    assert [e.dxftype() for e in ezdxf.readfile(f).modelspace()] == ["CIRCLE", "CIRCLE"]
+    hole, disc = cd.load(Path(f))[0]
+    assert [m[0] for m in cd.marks(disc) if m[2] == 0] == pytest.approx([0.25, 0.75])
+    assert [m[0] for m in cd.marks(hole)] == pytest.approx([100 / (80 * math.pi), 200 / (80 * math.pi)])
+
+
+def test_circle_drawn_as_arcs_becomes_a_circle(cfg):
+    doc = ezdxf.new("R2010"); m = doc.modelspace(); doc.units = 4
+    m.add_arc((50, 50), 10, 0, 180); m.add_arc((50, 50), 10, 180, 360)
+    m.add_lwpolyline([(0, 0), (100, 0), (100, 100), (0, 100)], close=True); doc.saveas(cfg / "h.dxf")
+    c, _ = cd.load(cfg / "h.dxf")
+    assert sorted(x.circle is not None for x in c) == [False, True]
+    slot = cd.slot(0, 0, 30, 10); assert cd.as_circle(slot).circle is None
+    half = cd.polygon([(10, 0, 1), (-10, 0, 1)]); cd.set_marks(half, [(1.5, 3, 0.0)])
+    assert cd.marks(cd.as_circle(half))[0] == pytest.approx((0.75, 3.0, 0.0)) and half.circle == pytest.approx((0, 0, 10))

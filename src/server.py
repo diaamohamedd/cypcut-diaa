@@ -87,7 +87,7 @@ class Shape(Strict):
         c = cd.polygon(self.points)
         if any(cd.math.dist(a, b) < 1e-6 for a, b, _ in c.segs()):
             raise ValueError("Two neighbouring polygon points are the same.")
-        return c
+        return cd.as_circle(c)
 
 
 class BoltCircle(Strict):
