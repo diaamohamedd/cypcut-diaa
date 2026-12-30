@@ -2,9 +2,9 @@
   "manifest_version": "0.4",
   "name": "cypcut-diaa",
   "display_name": "CypCut Diaa",
-  "version": "1.1.1",
-  "description": "Draw, nest and prepare laser-cutting files, then open them in CypCut.",
-  "long_description": "اكتب لـ Claude بالعربي أو الإنجليزي، وهو يجهز الرسمة (Lead وMicro Joint وتعويض وتبريد ورص على اللوح) ويفتحها في CypCut. مفيش أي أمر لتشغيل الماكينة أو الليزر.\n\nUnofficial tool, not made or endorsed by Friendess. Tested with CypCut 6.3.731.",
+  "version": "2.0.0",
+  "description": "Draw, edit, nest and prepare laser-cutting files, then open them in CypCut.",
+  "long_description": "اكتب لـ Claude بالعربي أو الإنجليزي، وهو يجهز الرسمة (Lead وMicro Joint وCompensate وRing Cut وSeal وتبريد وRef وترتيب ورص على اللوح) ويفتحها في CypCut. مفيش أي أمر لتشغيل الماكينة أو الليزر.\n\nUnofficial tool, not made or endorsed by Friendess. Tested with CypCut 6.3.731.",
   "author": {
     "name": "Diaa"
   },
@@ -41,10 +41,6 @@
       "description": "Read a DXF and its cutting data"
     },
     {
-      "name": "edit_drawing",
-      "description": "Change a DXF and save it as a new file"
-    },
-    {
       "name": "list_files",
       "description": "List drawings"
     },
@@ -59,6 +55,14 @@
     {
       "name": "open_in_cypcut",
       "description": "Open a drawing in CypCut"
+    },
+    {
+      "name": "edit_drawing",
+      "description": "Run ribbon commands on a drawing and save it as a new file"
+    },
+    {
+      "name": "measure",
+      "description": "Cut length, pierces, area and distances"
     }
   ],
   "user_config": {

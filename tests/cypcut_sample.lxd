@@ -1,0 +1,327 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LXDDocument>
+	<DocHeader DefaultChannel="1" HandleSeed="1088" ID="{28C2C604-52DE-47B5-9CC9-E07E54F7843B}">
+		<ExtMin X="-410.4" Y="-248.4"/>
+		<ExtMax X="200" Y="100"/>
+		<InsertBase/>
+		<HomeRef Enabled="true" RefType="9" X="200" Y="-248.4"/>
+	</DocHeader>
+	<Technical>
+		<Channels>
+			<Channel ParamFlag="256"/>
+			<Channel ChannelPort="1" ParamFlag="768" DefPwmFreqFunc="true" DefPwmRatioFunc="true">
+				<CamParams DelayBeforeLaserOff="0" LiftHeight="10" SlowEndSpeed="2" SlowEndLength="0" SlowLeadSpeed="2" SlowLeadLength="0" Version="16102421" WorkSpeed="16.6666667">
+					<LeadLineParam PwmFreq="5000" PwmRatio=".5" CurveSpd="10" LeadDecSpd="10" LeadHoleSpd="10"/>
+					<Cut LaserCurrent="100" PeakPower="1000" PwmFreq="1000"/>
+					<Pierce1 LaserCurrent="100" PeakPower="1000" PwmFreq="5000"/>
+					<Pierce2 Height="5" LaserCurrent="100" PeakPower="1000" PwmFreq="100"/>
+					<Pierce3 Height="15" LaserCurrent="100" PeakPower="1000" LaserMode="0" PwmFreq="5000" PwmRatio=".5"/>
+				</CamParams>
+				<PwmFreqFunc/>
+				<PwmRatioFunc/>
+				<MaterialParams/>
+			</Channel>
+			<Channel ChannelPort="2"/>
+			<Channel ChannelPort="3"/>
+			<Channel ChannelPort="4"/>
+			<Channel ChannelPort="5"/>
+			<Channel ChannelPort="6"/>
+			<Channel ChannelPort="7"/>
+			<Channel ChannelPort="8"/>
+			<Channel ChannelPort="9"/>
+			<Channel ChannelPort="10"/>
+			<Channel ChannelPort="11"/>
+			<Channel ChannelPort="12"/>
+			<Channel ChannelPort="13"/>
+			<Channel ChannelPort="14"/>
+			<Channel ChannelPort="15"/>
+		</Channels>
+	</Technical>
+	<Viewports Handle="3" Active="*Active">
+		<VPort Handle="1001" Name="*Active">
+			<ViewCenter/>
+			<ZoomCoeff>1</ZoomCoeff>
+			<ViewHeight>100</ViewHeight>
+			<AspectRatio>1</AspectRatio>
+			<DisplayRect>
+				<Right>1024</Right>
+				<Bottom>768</Bottom>
+			</DisplayRect>
+		</VPort>
+	</Viewports>
+	<TextStyles Handle="6">
+		<TextStyle Handle="1007" Name="Standard" FontName="txt" WidthFactor="1"/>
+	</TextStyles>
+	<Layers Handle="5">
+		<Layer Handle="1004" Name="CUT" LayerFlag="768" Color="255"/>
+	</Layers>
+	<Blocks Handle="4"/>
+	<Entities Handle="2">
+		<Circle Handle="1010" ChannelPort="1" LayerName="CUT" Selected="true" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="150" Y="50"/>
+		</Circle>
+		<Circle Handle="1009" ChannelPort="1" LayerName="CUT" Selected="true" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="50" Y="50"/>
+		</Circle>
+		<LwPolyline Handle="1008" ChannelPort="1" LayerName="CUT" Selected="true" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point/>
+			<Point X="200"/>
+			<Point X="200" Y="100"/>
+			<Point Y="100"/>
+		</LwPolyline>
+		<Circle Handle="1017" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-55.2" Y="50"/>
+		</Circle>
+		<Circle Handle="1019" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-155.2" Y="50"/>
+		</Circle>
+		<LwPolyline Handle="1021" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-205.2"/>
+			<Point X="-5.2"/>
+			<Point X="-5.2" Y="100"/>
+			<Point X="-205.2" Y="100"/>
+		</LwPolyline>
+		<Circle Handle="1023" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-260.4" Y="50"/>
+		</Circle>
+		<Circle Handle="1025" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-360.4" Y="50"/>
+		</Circle>
+		<LwPolyline Handle="1027" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-410.4"/>
+			<Point X="-210.4"/>
+			<Point X="-210.4" Y="100"/>
+			<Point X="-410.4" Y="100"/>
+		</LwPolyline>
+		<Circle Handle="1029" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-260.4" Y="-74.2"/>
+		</Circle>
+		<Circle Handle="1031" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-360.4" Y="-74.2"/>
+		</Circle>
+		<LwPolyline Handle="1033" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-410.4" Y="-124.2"/>
+			<Point X="-210.4" Y="-124.2"/>
+			<Point X="-210.4" Y="-24.2"/>
+			<Point X="-410.4" Y="-24.2"/>
+		</LwPolyline>
+		<Circle Handle="1035" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-55.2" Y="-74.2"/>
+		</Circle>
+		<Circle Handle="1037" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-155.2" Y="-74.2"/>
+		</Circle>
+		<LwPolyline Handle="1039" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-205.2" Y="-124.2"/>
+			<Point X="-5.2" Y="-124.2"/>
+			<Point X="-5.2" Y="-24.2"/>
+			<Point X="-205.2" Y="-24.2"/>
+		</LwPolyline>
+		<Circle Handle="1041" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="150" Y="-74.2"/>
+		</Circle>
+		<Circle Handle="1043" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="50" Y="-74.2"/>
+		</Circle>
+		<LwPolyline Handle="1045" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point Y="-124.2"/>
+			<Point X="200" Y="-124.2"/>
+			<Point X="200" Y="-24.2"/>
+			<Point Y="-24.2"/>
+		</LwPolyline>
+		<Circle Handle="1047" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="150" Y="-198.4"/>
+		</Circle>
+		<Circle Handle="1049" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="50" Y="-198.4"/>
+		</Circle>
+		<LwPolyline Handle="1051" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point Y="-248.4"/>
+			<Point X="200" Y="-248.4"/>
+			<Point X="200" Y="-148.4"/>
+			<Point Y="-148.4"/>
+		</LwPolyline>
+		<Circle Handle="1053" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-55.2" Y="-198.4"/>
+		</Circle>
+		<Circle Handle="1055" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-155.2" Y="-198.4"/>
+		</Circle>
+		<LwPolyline Handle="1057" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-205.2" Y="-248.4"/>
+			<Point X="-5.2" Y="-248.4"/>
+			<Point X="-5.2" Y="-148.4"/>
+			<Point X="-205.2" Y="-148.4"/>
+		</LwPolyline>
+		<Circle Handle="1059" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-260.4" Y="-198.4"/>
+		</Circle>
+		<Circle Handle="1061" ChannelPort="1" LayerName="CUT" Radius="5" StartAngle=".785398163">
+			<LeadIn LeadType="1" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<Center X="-360.4" Y="-198.4"/>
+		</Circle>
+		<LwPolyline Handle="1063" ChannelPort="1" LayerName="CUT" IsFill="true" PathStartParam=".5" PointCount="4" PolyFlag="1">
+			<LeadIn LeadType="1" Pos=".5" Angle="1.57079633" Length="4" ArcRadius="1" LeadHoleR=".5"/>
+			<ToolCompensation Style="1" Size=".1"/>
+			<MicroConnects>
+				<MicroConnect Pos=".816237537" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.22888647" Flags="2">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+				<MicroConnect Pos="2.84088089" Size="3">
+					<LeadIn ArcRadius="2"/>
+				</MicroConnect>
+			</MicroConnects>
+			<Point X="-410.4" Y="-248.4"/>
+			<Point X="-210.4" Y="-248.4"/>
+			<Point X="-210.4" Y="-148.4"/>
+			<Point X="-410.4" Y="-148.4"/>
+		</LwPolyline>
+	</Entities>
+	<NestParts Handle="7"/>
+	<NestPlates Handle="8"/>
+	<NestGroups Handle="9"/>
+	<NestResults Handle="10" ActiveModel="11"/>
+</LXDDocument>
+ 

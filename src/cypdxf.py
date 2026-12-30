@@ -5,15 +5,17 @@ Unknown fields read from a file are always written back unchanged.
 """
 from __future__ import annotations
 
+import cmath
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import ezdxf
 import ezdxf.path
+from ezdxf.lldxf.types import DXFTag
 
 APP = "FS_CYPCUT"
-ORDER = ["Channel", "LeadIn", "LeadOut", "IsFill", "PathStart", "ToolCompensation", "MicroConnect"]
+ORDER = ["Channel", "LeadIn", "LeadOut", "IsFill", "PathStart", "ToolCompensation", "MicroConnect", "CornerRing"]
 LEAD_TYPES = ["none", "line", "arc", "line_arc"]
 JOIN_TOL = 0.01
 SAGITTA = 0.01
@@ -29,6 +31,8 @@ class Contour:
     closed: bool = True
     outer: bool = True
     tech: dict = field(default_factory=dict)   # key -> list of (code, value)
+    start: float = math.pi / 4            # circles: angle where cutting starts (CypCut's own default)
+    cw: bool = False                      # circles: cut clockwise
 
     def segs(self):
         n = len(self.pts)
@@ -68,14 +72,21 @@ class Contour:
         return (min(p[0] for p in f), min(p[1] for p in f),
                 max(p[0] for p in f), max(p[1] for p in f))
 
-    def moved(self, dx, dy, rot90=False):
+    def mapped(self, turn=1 + 0j, shift=0j, mirror=False):
+        """Rotate/scale by the complex number `turn` (after an optional mirror in X), then shift."""
         def m(x, y):
-            return (-y + dx, x + dy) if rot90 else (x + dx, y + dy)
-        c = Contour(closed=self.closed, outer=self.outer, tech={k: list(v) for k, v in self.tech.items()})
+            z = turn * complex(-x if mirror else x, y) + shift
+            return z.real, z.imag
+        c = Contour(closed=self.closed, outer=self.outer, cw=self.cw != mirror, start=self.start,
+                    tech={k: list(v) for k, v in self.tech.items()})
         if self.circle:
-            c.circle = (*m(*self.circle[:2]), self.circle[2])
-        c.pts = [(*m(x, y), k) for x, y, k in self.pts]
+            c.circle = (*m(*self.circle[:2]), self.circle[2] * abs(turn))
+            c.start = ((math.pi - self.start if mirror else self.start) + cmath.phase(turn)) % math.tau
+        c.pts = [(*m(x, y), -k if mirror else k) for x, y, k in self.pts]
         return c
+
+    def moved(self, dx, dy, rot90=False):
+        return self.mapped(1j if rot90 else 1 + 0j, complex(dx, dy))
 
 
 def steps(r, sweep):
@@ -290,9 +301,103 @@ def set_lead(c: Contour, key, lead, notes):
         c.tech[key] = group([(1070, kind), (1040, 0.0), (1040, ang), (1040, length), (1070, 0)])
 
 
-def set_kerf(c: Contour, width):
-    # Style 1 = automatic: outside contours expand, inside contours shrink. 0 = none.
-    c.tech["ToolCompensation"] = group([(1070, 1 if width else 0), (1040, width), (1070, 0)])
+KERF_MODES = ["none", "auto", "inner", "outer"]
+SEALS = ["none", "lead_seal", "gap", "over", "multi_turn"]
+
+
+def set_kerf(c: Contour, width, mode="auto", rounded=False):
+    # auto: outside contours expand, inside contours shrink.
+    style = KERF_MODES.index(mode) if width else 0
+    c.tech["ToolCompensation"] = group([(1070, style), (1040, width), (1070, int(rounded))])
+
+
+def set_seal(c: Contour, kind, size):
+    """How a closed contour ends. CypCut keeps this in the lead-out: its position is the over-cut length."""
+    if not c.closed:
+        return
+    if kind == "none":
+        c.tech["LeadOut"] = group([(1070, 0), (1040, 0.0), (1040, 0.0), (1040, 0.0), (1070, 0)])
+        return
+    # For several turns the position holds the number of turns and the last value is 1.
+    pos = {"gap": -size, "over": size, "multi_turn": float(max(2, round(size)))}.get(kind, 0.0)
+    c.tech["LeadOut"] = group([(1070, 1), (1040, pos), (1040, 0.0), (1040, 0.0), (1070, int(kind == "multi_turn"))])
+
+
+def seal_of(c: Contour):
+    v = get(c.tech, "LeadOut", [])
+    if len(v) < 5 or v[0] != 1 or v[3]:
+        return None
+    if v[4]:
+        return f"multi_turn {v[1]:g}"
+    return f"gap {-v[1]:g}" if v[1] < 0 else f"over {v[1]:g}" if v[1] else "lead_seal"
+
+
+def set_ring(c: Contour, ring):
+    if not ring or c.circle or not c.closed:
+        c.tech.pop("CornerRing", None)
+        return
+    c.tech["CornerRing"] = group([(1040, math.radians(ring["max_angle"])), (1040, ring["min_length"]),
+                                  (1040, ring["size"]), (1070, 1), (1070, 0)])
+
+
+def point_at(c: Contour, pos):
+    if c.circle:
+        cx, cy, r = c.circle
+        a = c.start + math.tau * (-pos if c.cw else pos)
+        return cx + r * math.cos(a), cy + r * math.sin(a)
+    segs = list(c.segs())
+    i = min(int(pos), len(segs) - 1)
+    a, b, k = segs[i]
+    t = pos - i
+    if abs(k) < 1e-9:
+        return a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])
+    cx, cy, r, start, sweep = bulge_arc(a, b, k)
+    return cx + r * math.cos(start + t * sweep), cy + r * math.sin(start + t * sweep)
+
+
+def nearest_pos(c: Contour, p):
+    """CypCut position of the point on `c` that is closest to `p`."""
+    if c.circle:
+        a = math.atan2(p[1] - c.circle[1], p[0] - c.circle[0]) - c.start
+        return (-a if c.cw else a) / math.tau % 1.0
+    best = (math.inf, 0.0)
+    for i, (a, b, k) in enumerate(c.segs()):
+        if abs(k) < 1e-9:
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            q = dx * dx + dy * dy
+            t = 0 if q == 0 else ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / q
+        else:
+            cx, cy, _, start, sweep = bulge_arc(a, b, k)
+            d = (math.atan2(p[1] - cy, p[0] - cx) - start) * (1 if sweep > 0 else -1) % math.tau
+            t = d / abs(sweep) if d <= abs(sweep) else (1 if d - abs(sweep) < math.tau - d else 0)
+        t = min(max(t, 0.0), 1.0)
+        best = min(best, (math.dist(p, point_at(c, i + min(t, 1 - 1e-12))), i + t))
+    n = len(c.pts)
+    return 0.0 if best[1] >= n and c.closed else best[1]
+
+
+def set_start(c: Contour, pos):
+    if c.circle:
+        moved = pos % 1.0
+        old = marks(c)
+        c.start = (c.start + math.tau * (-moved if c.cw else moved)) % math.tau
+        set_marks(c, [((p - moved) % 1.0, a, b) for p, a, b in old])
+        pos = 0.0
+    c.tech["PathStart"] = [(1040, pos)]
+    v = [t for t in c.tech.get("LeadIn", []) if t[0] != 1002]
+    if len(v) > 1:
+        v[1] = (1040, pos)
+        c.tech["LeadIn"] = group(v)
+
+
+def retarget(old: Contour, new: Contour):
+    """Give `new` the settings of `old`, keeping the start point and marks at the same places."""
+    new.tech = {k: list(v) for k, v in old.tech.items()}
+    new.outer = old.outer
+    set_marks(new, [(nearest_pos(new, point_at(old, p)), a, b) for p, a, b in marks(old)])
+    if "PathStart" in old.tech:
+        set_start(new, nearest_pos(new, point_at(old, get(old.tech, "PathStart", [0.0])[0])))
+    return new
 
 
 COOL = 2.0     # flag CypCut gives a cooling point; a micro joint has 0
@@ -330,6 +435,10 @@ def as_circle(c: Contour):
     old, total = marks(c), c.length()
     lead = length_at(c, get(c.tech, "PathStart", [0.0])[0])
     spots = [((length_at(c, p) - lead) % total / total, size, flag) for p, size, flag in old]
+    first = point_at(c, get(c.tech, "PathStart", [0.0])[0])
+    c.cw = arcs[0][4] < 0
+    if "PathStart" in c.tech:
+        c.start = math.atan2(first[1] - cy, first[0] - cx) % math.tau
     c.circle, c.pts = (cx, cy, r), []
     if "PathStart" in c.tech:
         c.tech["PathStart"] = [(1040, 0.0)]
@@ -401,20 +510,29 @@ def set_micro(c: Contour, count, size, notes):
 def apply_process(c: Contour, p: dict, notes: list):
     """Apply only the settings present in `p`; everything else stays as it is."""
     c.tech.setdefault("Channel", [(1070, 1)])
+    if p.get("layer") is not None:
+        c.tech["Channel"] = [(1070, p["layer"])]
+    if p.get("cut_side"):
+        c.outer = p["cut_side"] == "outer"
     c.tech["IsFill"] = [(1070, 1 if c.outer else 0)]
-    if p.get("start") is not None and not c.circle:
-        pos = 0.0 if p["start"] == "corner" else auto_start(c)
-        c.tech["PathStart"] = [(1040, pos)]
-        old = [v for v in c.tech.get("LeadIn", []) if v[0] != 1002]
-        if len(old) > 1:
-            old[1] = (1040, pos)
-            c.tech["LeadIn"] = group(old)
+    if not c.closed:
+        return
+    if p.get("start") is not None:
+        at = p["start"]
+        if isinstance(at, (list, tuple)):
+            set_start(c, nearest_pos(c, at))
+        elif not c.circle:
+            set_start(c, 0.0 if at == "corner" else auto_start(c))
     if p.get("lead_in"):
         set_lead(c, "LeadIn", p["lead_in"], notes)
     if p.get("lead_out"):
         set_lead(c, "LeadOut", p["lead_out"], notes)
     if p.get("kerf") is not None:
-        set_kerf(c, p["kerf"])
+        set_kerf(c, p["kerf"], p.get("kerf_mode") or "auto", p.get("kerf_corner") == "round")
+    if p.get("seal"):
+        set_seal(c, p["seal"], p.get("seal_size", 1.0))
+    if p.get("ring_cut") is not None:
+        set_ring(c, p["ring_cut"] if p["ring_cut"]["size"] else None)
     if p.get("micro_count") is not None:
         where = p.get("micro_on", "outer")
         if where == "all" or (where == "outer") == c.outer:
@@ -428,7 +546,7 @@ def describe(c: Contour, index: int):
     kerf, mj = get(c.tech, "ToolCompensation", []), marks(c)
 
     def lead(v):
-        if not v or not 0 < v[0] < len(LEAD_TYPES):
+        if not v or not 0 < v[0] < len(LEAD_TYPES) or not v[3]:
             return None
         d = {"type": LEAD_TYPES[v[0]], "angle_deg": round(math.degrees(v[2]), 2), "length_mm": round(v[3], 3)}
         if len(v) > 5:
@@ -443,8 +561,17 @@ def describe(c: Contour, index: int):
         out["lead_in"] = lead(li)
     if lead(lo):
         out["lead_out"] = lead(lo)
+    if seal_of(c):
+        out["seal"] = seal_of(c)
     if kerf and kerf[0]:
         out["kerf_mm"] = kerf[1]
+        if kerf[0] > 1:
+            out["kerf_mode"] = KERF_MODES[min(kerf[0], 3)]
+    ring = get(c.tech, "CornerRing", [])
+    if ring:
+        out["ring_cut_mm"] = ring[2]
+    if get(c.tech, "Channel", [1])[0] != 1:
+        out["layer"] = get(c.tech, "Channel", [1])[0]
     if mj:
         out["micro_joints_mm"] = [m[1] for m in mj if m[2] != COOL]
         out["cooling_points"] = sum(m[2] == COOL for m in mj)
@@ -661,6 +788,11 @@ def save(contours, path: Path):
         tags = [t for k in keys for t in [(1000, k), *c.tech[k]]]
         if tags:
             e.set_xdata(APP, tags)
+            # CypCut reads the mark type as a whole number and ignores "2.0".
+            data = e.xdata.data[APP]
+            for i, t in enumerate(data):
+                if t.code == 1042:
+                    data[i] = DXFTag(1042, int(t.value))
     x0, y0, x1, y1 = total_box(contours)
     doc.header["$EXTMIN"], doc.header["$EXTMAX"] = (x0, y0, 0), (x1, y1, 0)
     with open(path, "x", encoding=doc.output_encoding, errors="dxfreplace") as f:

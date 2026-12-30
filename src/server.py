@@ -4,6 +4,7 @@ It never starts the machine, frames, jogs, fires the laser or clicks in CypCut.
 """
 from __future__ import annotations
 
+import cmath
 import json
 import logging
 import os
@@ -21,6 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import cypcut_link
 import cypdxf as cd
+import cyplxd
+import cypops as ops
 
 # stdout carries the MCP protocol, so all logging goes to stderr.
 logging.basicConfig(stream=sys.stderr, level=logging.WARNING, format="%(levelname)s %(message)s")
@@ -29,15 +32,23 @@ BASE_DIR = Path(__file__).resolve().parent
 RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"{p}{i}" for p in ("COM", "LPT") for i in range(1, 10))}
 MAX_CONTOURS = 5000
 MAX_LISTED = 60
+KINDS = (".dxf", ".lxd")
+LAYER_FILE = "layers.lxd"
 
 mcp = FastMCP("cypcut-bridge", instructions=(
     "Prepares laser-cutting drawings for CypCut. All sizes are millimetres; convert cm first. "
-    "Files are never overwritten: a number is added to the name and the result gives the real path. "
-    "Every change opens as a new file in CypCut, so edits the user made by hand are seen only after "
-    "they save them. When the user names saved settings (for example 'إعدادات 1' or 'settings 1'), pass that "
-    "name as `preset`; list_presets shows them. If the user "
-    "writes only the name of saved settings, call create_drawing with just `preset`: it uses the drawing that is "
-    "open in CypCut and the saved quantity. Do not ask for a file or quantity first. Machine actions (Start, Frame, Laser, Jog) and cutting parameters are not available."))
+    "'plan a' and other saved names are presets: when the user writes only such a name, call create_drawing with "
+    "just `preset`. It uses the drawing open in CypCut and the saved quantity; do not ask for a file first. "
+    "Numbers the user adds ('plan a lead 10 compensation 0.3') replace only those settings: any lead length or "
+    "compensation is accepted. Without a file name, every tool works on the drawing open in CypCut, from any folder. "
+    "The CypCut ribbon is covered: Lead, Lead Pos, Compensate, Outer/Inner, Ring Cut, Micro Joint, Seal/Gap/Over/"
+    "Multi-turn, Cooling Point, Ref, Sort and Layer number through `process`, `ref` and `sort`; Clear, Reverse, "
+    "Scale, Transform, Fillet, Release, Bridge, Array, Optimize and drawing tools through edit_drawing operations; "
+    "Nest and Coedge through create_drawing; Measure through measure. Flying Cutting and Group are not available. "
+    "Files are never overwritten: a number is added to the name. Every change opens as a new file, so edits made by "
+    "hand are seen only after the user saves them. Machine actions (Start, Frame, Laser, Jog) and cutting "
+    "parameters (speed, power, gas) are not available. Pass on the notes in the result, above all the one about "
+    "layer parameters."))
 
 
 class Strict(BaseModel):
@@ -45,49 +56,89 @@ class Strict(BaseModel):
 
 
 class Shape(Strict):
-    """One closed contour. Give only the fields its type needs."""
-    type: Literal["rect", "circle", "slot", "polygon"]
+    """One drawing object. Give only the fields its type needs. line, polyline and arc are open cuts."""
+    type: Literal["rect", "circle", "slot", "polygon", "ellipse", "regular_polygon", "star", "text", "line",
+                  "polyline", "arc"]
     x: float | None = Field(None, description="Centre X. Omit x and y for a part outline: a rect then "
-                            "starts at 0,0 and a circle or slot is centred on 0,0")
+                            "starts at 0,0 and other shapes are centred on 0,0")
     y: float | None = Field(None, description="Centre Y")
-    width: float | None = Field(None, gt=0, description="rect: size along X. slot: slot width")
-    height: float | None = Field(None, gt=0, description="rect: size along Y")
+    width: float | None = Field(None, gt=0, description="rect, ellipse: size along X. slot: slot width")
+    height: float | None = Field(None, gt=0, description="rect, ellipse: size along Y. text: letter height")
     corner_radius: float = Field(0, ge=0, description="rect only")
-    diameter: float | None = Field(None, gt=0, description="circle only")
+    diameter: float | None = Field(None, gt=0, description="circle, arc; across the corners for "
+                                   "regular_polygon and star")
+    inner_diameter: float | None = Field(None, gt=0, description="star: diameter through the inner corners")
+    sides: int | None = Field(None, ge=3, le=200, description="regular_polygon, star: number of sides or tips")
     length: float | None = Field(None, gt=0, description="slot: overall length")
-    angle: float = Field(0, description="slot: rotation in degrees")
-    points: list[list[float]] | None = Field(None, description="polygon: [x, y] or [x, y, bulge] in order, "
-                                             "not repeating the first. bulge = tan(arc angle / 4) for an arc "
-                                             "to the next point, positive = counter-clockwise")
+    angle: float = Field(0, description="Rotation in degrees. arc: start angle")
+    sweep: float | None = Field(None, ge=-360, le=360, description="arc: degrees, positive = counter-clockwise")
+    text: str | None = Field(None, max_length=200, description="Left-to-right scripts only; Arabic letters "
+                             "are not joined")
+    font: str = Field("arial.ttf", description="text: font file installed on this computer")
+    points: list[list[float]] | None = Field(None, description="polygon, polyline, line: [x, y] or [x, y, bulge] in "
+                                             "order; a polygon does not repeat the first. bulge = tan(arc angle / 4) "
+                                             "for an arc to the next point, positive = counter-clockwise")
+    layer: int | None = Field(None, ge=1, le=15, description="CypCut layer number")
 
-    def build(self) -> cd.Contour:
+    def build(self) -> list[cd.Contour]:
+        out = self.shapes()
+        if self.layer:
+            for c in out:
+                c.tech["Channel"] = [(1070, self.layer)]
+        return out
+
+    def shapes(self) -> list[cd.Contour]:
         def need(*names):
             missing = [n for n in names if getattr(self, n) is None]
             if missing:
                 raise ValueError(f"A {self.type} needs: {', '.join(missing)}.")
         if (self.x is None) != (self.y is None):
             raise ValueError("Give both x and y, or neither.")
-        x, y = self.x or 0.0, self.y or 0.0
-        if self.type == "circle":
+        x, y, t = self.x or 0.0, self.y or 0.0, self.type
+        if t == "circle":
             need("diameter")
-            return cd.Contour(circle=(x, y, self.diameter / 2))
-        if self.type == "rect":
+            return [cd.Contour(circle=(x, y, self.diameter / 2))]
+        if t == "rect":
             need("width", "height")
             if self.corner_radius > min(self.width, self.height) / 2 + 1e-9:
                 raise ValueError("corner_radius is larger than half of the shorter side.")
-            return cd.rect(self.width, self.height, self.corner_radius, self.x, self.y)
-        if self.type == "slot":
+            c = cd.rect(self.width, self.height, self.corner_radius, self.x, self.y)
+            if self.angle:
+                turn = cmath.rect(1, cd.math.radians(self.angle))
+                mid = complex(x, y) if self.x is not None else complex(self.width / 2, self.height / 2)
+                c = c.mapped(turn, mid - mid * turn)
+            return [c]
+        if t == "slot":
             need("length", "width")
             if self.length <= self.width:
                 raise ValueError("A slot must be longer than it is wide.")
-            return cd.slot(x, y, self.length, self.width, self.angle)
+            return [cd.slot(x, y, self.length, self.width, self.angle)]
+        if t == "ellipse":
+            need("width", "height")
+            return [ops.ellipse(x, y, self.width, self.height, self.angle)]
+        if t in ("regular_polygon", "star"):
+            need("diameter", "sides", *(["inner_diameter"] if t == "star" else []))
+            return [ops.regular(x, y, self.diameter, self.sides, self.angle, self.inner_diameter if t == "star" else None)]
+        if t == "text":
+            need("text", "height")
+            return ops.text(self.text, self.height, x, y, self.font, self.angle)
+        if t == "arc":
+            need("diameter", "sweep")
+            if not self.sweep:
+                raise ValueError("sweep cannot be 0.")
+            a, w, r = cd.math.radians(self.angle), cd.math.radians(self.sweep), self.diameter / 2
+            if abs(self.sweep) == 360:
+                return [cd.Contour(circle=(x, y, r))]
+            ends = [(x + r * cd.math.cos(b), y + r * cd.math.sin(b)) for b in (a, a + w)]
+            return [cd.Contour(pts=[(*ends[0], cd.math.tan(w / 4)), (*ends[1], 0.0)], closed=False)]
         need("points")
         if len(self.points) < 2 or any(len(p) not in (2, 3) for p in self.points):
-            raise ValueError("A polygon needs a list of [x, y] or [x, y, bulge] points.")
+            raise ValueError(f"A {t} needs a list of [x, y] or [x, y, bulge] points.")
         c = cd.polygon(self.points)
+        c.closed = t == "polygon"
         if any(cd.math.dist(a, b) < 1e-6 for a, b, _ in c.segs()):
-            raise ValueError("Two neighbouring polygon points are the same.")
-        return cd.as_circle(c)
+            raise ValueError("Two neighbouring points are the same.")
+        return [cd.as_circle(c)]
 
 
 class BoltCircle(Strict):
@@ -115,37 +166,64 @@ class Part(Strict):
     outline: Shape | None = None
     cutouts: list[Shape] = []
     bolt_circles: list[BoltCircle] = []
-    source_dxf: str | None = Field(None, description="Use the parts of this DXF instead of outline/cutouts; "
-                                   "their lead, kerf and micro-joint data is kept")
+    source_file: str | None = Field(None, description="Use the parts of this DXF or LXD instead of outline/cutouts; "
+                                    "their lead, kerf and micro-joint data is kept")
     quantity: int | None = Field(None, ge=1, le=2000, description="Default: the quantity of the preset, or 1")
 
 
 class Lead(Strict):
     type: Literal["none", "line", "arc", "line_arc"] = "line"
-    length: float = Field(4, gt=0, le=100)
+    length: float = Field(4, gt=0, le=1000, description="Any length in mm")
     angle: float = Field(90, ge=0, le=180, description="Degrees")
-    radius: float = Field(1, ge=0, le=100)
+    radius: float = Field(1, ge=0, le=1000)
+
+
+class RingCut(Strict):
+    """Loops outside sharp corners."""
+    size: float = Field(8, ge=0, le=200, description="Extend length in mm; 0 removes the loops")
+    max_angle: float = Field(100, gt=0, le=180, description="Corners up to this angle get a loop")
+    min_length: float = Field(3, ge=0, description="Shortest edge that gets a loop")
 
 
 class Process(Strict):
     """Only the fields you give are applied. Leads go outside outer contours and inside holes."""
     lead_in: Lead | None = None
     lead_out: Lead | None = None
-    kerf: float | None = Field(None, ge=0, le=5, description="Compensation size as typed in CypCut "
-                               "(outer grows, holes shrink); 0 removes it")
+    kerf: float | None = Field(None, ge=0, le=100, description="Compensate: size as typed in CypCut; 0 removes it")
+    kerf_mode: Literal["auto", "inner", "outer"] | None = Field(None, description="auto: outer contours grow and "
+                                                                "holes shrink")
+    kerf_corner: Literal["right_angle", "round"] | None = None
     micro_joints: int | None = Field(None, ge=0, le=100, description="Joints per contour; 0 removes them")
-    micro_joint_length: float = Field(0.5, gt=0, le=20)
+    micro_joint_length: float = Field(0.5, gt=0, le=100)
     micro_joints_on: Literal["outer", "inner", "all"] = "outer"
     cooling_every: float | None = Field(None, ge=0, le=100_000, description="Add a cooling point every this many "
                                         "mm of cut on each contour longer than that; 0 removes them")
-    start: Literal["edge_middle", "corner"] | None = Field(None, description="Where cutting begins")
+    start: Literal["edge_middle", "corner"] | list[float] | None = Field(
+        None, description="Lead Pos: where cutting begins; [x, y] picks the nearest point of each contour (in create_drawing measured "
+              "from the lower-left corner of the part)")
+    cut_side: Literal["outer", "inner"] | None = Field(None, description="Outer/Inner: treat contours as outlines "
+                                                       "(lead outside) or as holes (lead inside)")
+    ring_cut: RingCut | None = None
+    seal: Literal["none", "lead_seal", "gap", "over", "multi_turn"] | None = Field(
+        None, description="How the cut ends. Replaces the lead-out")
+    seal_size: float = Field(1, gt=0, le=100, description="gap, over: mm. multi_turn: number of turns")
+    layer: int | None = Field(None, ge=1, le=15, description="CypCut layer number (not its speed or power)")
 
     def settings(self) -> dict[str, Any]:
+        if isinstance(self.start, list) and len(self.start) != 2:
+            raise ValueError("start needs [x, y].")
+        if self.lead_out and self.lead_out.type != "none" and self.seal not in (None, "none"):
+            raise ValueError("CypCut keeps one of lead_out or seal on a contour, not both.")
+
         def lead(v):
             return v and {"type": v.type, "length": v.length, "angle": v.angle, "radius": v.radius}
+        seal = self.seal if not (self.seal == "none" and self.lead_out) else None
         return {"lead_in": lead(self.lead_in), "lead_out": lead(self.lead_out), "kerf": self.kerf,
+                "kerf_mode": self.kerf_mode, "kerf_corner": self.kerf_corner,
                 "micro_count": self.micro_joints, "micro_size": self.micro_joint_length,
-                "micro_on": self.micro_joints_on, "start": self.start, "cooling": self.cooling_every}
+                "micro_on": self.micro_joints_on, "start": self.start, "cooling": self.cooling_every,
+                "ring_cut": self.ring_cut and self.ring_cut.model_dump(), "seal": seal,
+                "seal_size": self.seal_size, "cut_side": self.cut_side, "layer": self.layer}
 
 
 class Sheet(Strict):
@@ -154,6 +232,38 @@ class Sheet(Strict):
     margin: float = Field(10, ge=0, description="Empty border around the sheet")
     allow_rotation: bool = Field(True, description="Allow turning parts by 90 degrees")
     corner: Literal["bottom_left", "bottom_right"] = Field("bottom_left", description="Corner to nest from")
+
+
+Ref = Literal["top_left", "middle_left", "bottom_left", "top_center", "center", "bottom_center", "top_right",
+              "middle_right", "bottom_right"]
+Sort = Literal["as_is", "left_to_right", "right_to_left", "bottom_to_top", "top_to_bottom", "shortest", "small_first"]
+Format = Literal["lxd", "dxf"]
+
+
+class Op(Strict):
+    """One ribbon command. `on` limits it: all, outer, inner, or indexes from read_drawing."""
+    do: Literal["clear", "scale", "move", "rotate", "mirror", "delete", "reverse", "fillet", "release", "bridge",
+                "array", "circular_array", "remove_duplicates", "remove_small", "join_near", "add"]
+    on: Literal["all", "outer", "inner"] | list[int] = "all"
+    what: list[Literal["lead", "micro_joints", "cooling", "compensation", "ring_cut", "seal", "all"]] = Field(
+        ["all"], description="clear: what to remove")
+    factor: float | None = Field(None, gt=0, le=1000, description="scale: 2 = twice the size")
+    to_width: float | None = Field(None, gt=0, description="scale: resize the selection to this width")
+    dx: float = Field(0, description="move: mm. array: distance between columns, edge to edge")
+    dy: float = Field(0, description="move: mm. array: distance between rows, edge to edge")
+    angle: float | None = Field(None, description="rotate: degrees. circular_array: total angle, default 360")
+    axis: Literal["left_right", "up_down"] = Field("left_right", description="mirror: direction of the flip")
+    center: list[float] | None = Field(None, description="[x, y] for scale, rotate, mirror, circular_array; default "
+                                       "is the middle of the selection")
+    radius: float | None = Field(None, gt=0, description="fillet, release: mm")
+    width: float | None = Field(None, gt=0, description="bridge: width in mm")
+    limit: float = Field(20, gt=0, description="bridge: largest distance between the two contours")
+    columns: int = Field(1, ge=1, le=500)
+    rows: int = Field(1, ge=1, le=500)
+    count: int | None = Field(None, ge=2, le=500, description="circular_array: copies including the original")
+    size: float | None = Field(None, gt=0, description="remove_small: contours shorter than this. join_near: "
+                               "largest gap to close, default 0.1")
+    shape: Shape | None = Field(None, description="add: object in the drawing's own coordinates")
 
 
 # ---------------------------------------------------------------- files
@@ -215,27 +325,72 @@ def find_file(name: str, cfg: dict[str, Any], kinds=(".dxf",)) -> Path:
     raise ValueError(f"File not found: {name}")
 
 
-def new_file(name: str, cfg: dict[str, Any]) -> Path:
-    stem = name[:-4] if name.lower().endswith(".dxf") else name
-    if (not re.fullmatch(r"[\w\- .()]{1,100}", stem) or stem != stem.strip(" .")
+def new_file(name: str, cfg: dict[str, Any], ext: str) -> Path:
+    stem = re.sub(r"\.(dxf|lxd)$", "", name, flags=re.I)
+    if (not re.fullmatch(r"[\w\- .()+&,\[\]]{1,120}", stem) or stem != stem.strip(" .")
             or stem.split(".")[0].upper() in RESERVED):
         raise ValueError("Use a plain file name (letters, digits, space, _ - . ()), no folders.")
     cfg["output_dir"].mkdir(parents=True, exist_ok=True)
     for i in range(1, 1000):
-        p = cfg["output_dir"] / (f"{stem}.dxf" if i == 1 else f"{stem}_{i}.dxf")
-        if not p.exists():
-            return p
+        base = stem if i == 1 else f"{stem}_{i}"
+        # One name per drawing, whichever format, so a DXF and an LXD are never confused.
+        if not any((cfg["output_dir"] / f"{base}{e}").exists() for e in KINDS):
+            return cfg["output_dir"] / f"{base}.{ext}"
     raise ValueError("Too many files with this name.")
 
 
+def safe_stem(name: str) -> str:
+    return re.sub(r"[^\w\- .()+&,\[\]]", "_", name).strip(" .")[:100] or "drawing"
+
+
+def pick(name: str | None, cfg: dict[str, Any], original=False) -> Path:
+    """The named drawing, or the one open in CypCut."""
+    if not name:
+        return open_drawing(cfg, original)
+    current = cypcut_link.current_file()
+    if current and name.lower() in (current.lower(), re.split(r"[\\/]", current)[-1].lower()):
+        return open_drawing(cfg)
+    return find_file(name, cfg, KINDS)
+
+
 def read_contours(path: Path):
+    """Return (contours, warnings, ref)."""
+    ref = None
     try:
-        contours, warn = cd.load(path)
+        if path.suffix.lower() == ".lxd":
+            contours, warn, ref = cyplxd.load(path)
+        else:
+            contours, warn = cd.load(path)
     except (OSError, UnicodeError, ezdxf.DXFError) as exc:
         raise ValueError(f"Cannot read {path.name}: {exc}") from exc
     if len(contours) > MAX_CONTOURS:
         raise ValueError(f"More than {MAX_CONTOURS} contours.")
-    return contours, warn
+    return contours, warn, ref
+
+
+def write(contours, stem: str, cfg, ext: str, ref: str | None, source: Path | None, notes: list) -> Path:
+    path = new_file(stem, cfg, ext)
+    if ext == "dxf":
+        cd.save(contours, path)
+        notes.append("A DXF does not keep the Ref point, and CypCut may change the cutting order when opening it.")
+        return path
+    own = next((d / LAYER_FILE for d in cfg["allowed_dirs"] if (d / LAYER_FILE).is_file()), None)
+    if source and source.suffix.lower() == ".lxd":
+        notes.append(f"Layer parameters (speed, power, gas) were copied from {source.name}.")
+        block = cyplxd.layer_block(source)
+    elif own:
+        notes.append(f"Layer parameters were copied from {own}.")
+        block = cyplxd.layer_block(own)
+    else:
+        notes.append("The new drawing has CypCut's DEFAULT layer parameters (speed, power, gas). Set them in Layer "
+                     f"before cutting, or save a drawing with the right ones as {LAYER_FILE} in the drawings folder.")
+        block = cyplxd.DEFAULT_LAYERS
+    cyplxd.save(contours, path, ref or "bottom_left", block)
+    return path
+
+
+def tally(notes: list[str]) -> list[str]:
+    return [f"{t} ({n} times)" if n > 1 else t for t, n in Counter(notes).items()]
 
 
 # ---------------------------------------------------------------- saved settings
@@ -267,39 +422,47 @@ def all_presets(cfg: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
-def use_preset(name: str | None, cfg, process, sheet=None, sort=None, gap=None):
-    """Return (process, sheet, sort, gap); values given in the call replace those in the preset."""
+def merge(base: dict, new: dict) -> dict:
+    """`new` wins; inside lead_in and the like only the given parts change."""
+    return {**base, **{k: merge(base[k], v) if isinstance(v, dict) and isinstance(base.get(k), dict) else v
+                       for k, v in new.items()}}
+
+
+def use_preset(name: str | None, cfg, process, sheet=None, sort=None, gap=None, ref=None):
+    """Return (process, sheet, sort, gap, ref); values given in the call replace those in the preset."""
     if name:
         presets = all_presets(cfg)
         found = next((v for n, v in presets.items() if key(n) == key(name)), None)
         if found is None:
             raise ValueError(f"No saved settings called {name!r}. Saved: {', '.join(presets) or 'none'}.")
-        given = process.model_dump(exclude_unset=True) if process else {}
-        process = Process(**{**found.get("process", {}), **given})
+        process = Process(**merge(found.get("process", {}), process.model_dump(exclude_unset=True) if process else {}))
         if found.get("sheet"):
             sheet = Sheet(**{**found["sheet"], **(sheet.model_dump(exclude_unset=True) if sheet else {})})
         sort = sort or found.get("sort")
         gap = found.get("gap") if gap is None else gap
-    return process, sheet, sort or "left_to_right", gap
+        ref = ref or found.get("ref")
+    return process, sheet, sort, gap, ref
 
 
 def saved_quantity(name: str | None, cfg) -> int:
     return next((v.get("quantity") or 1 for n, v in all_presets(cfg).items() if name and key(n) == key(name)), 1)
 
 
-def open_drawing(cfg: dict[str, Any]) -> Path:
-    """The original drawing that the user has open in CypCut."""
+def open_drawing(cfg: dict[str, Any], original=False) -> Path:
+    """The drawing the user has open in CypCut, from any folder."""
     name = cypcut_link.current_file()
     if not name:
         raise ValueError("Could not tell which drawing is open in CypCut. Ask the user to open it there, "
-                         "or to name the DXF file.")
-    if Path(name).suffix.lower() != ".dxf":
-        raise ValueError(f"{name} is not a DXF file. Ask the user to save it as DXF from CypCut and open that.")
-    try:
-        path = find_file(name, cfg)
-    except ValueError as exc:
-        raise ValueError(f"The open drawing is {name}. {exc}. Ask the user to put it in the drawings folder.") from None
-    if path.is_relative_to(cfg["output_dir"]):
+                         "or to name the file.")
+    path = Path(name)
+    if path.suffix.lower() not in KINDS:
+        raise ValueError(f"{path.name} is not a DXF or LXD file. Ask the user to save it as one from CypCut.")
+    if name.startswith(("\\\\", "//")) or not path.is_file():
+        raise ValueError(f"The open drawing {name} cannot be read from here. Ask the user to save it on this computer.")
+    if path.stat().st_size > 20 * 1024 * 1024:
+        raise ValueError("The file is larger than the 20 MB limit.")
+    path = path.resolve()
+    if original and path.is_relative_to(cfg["output_dir"]):
         raise ValueError(f"{path.name} was already prepared by this tool, so its parts would be multiplied again. "
                          "Ask the user which original drawing to use.")
     return path
@@ -324,83 +487,119 @@ def cypcut_status() -> dict[str, Any]:
             "output_dir": str(load_config()["output_dir"])}
 
 
+def part_groups(part: Part, cfg, notes):
+    """Return [(outer, [inner...])] and the source path of a part."""
+    if part.source_file:
+        if part.outline or part.cutouts or part.bolt_circles:
+            raise ValueError(f"{part.name}: use either source_file or shapes, not both.")
+        path = pick(part.source_file, cfg)
+        contours, warn, _ = read_contours(path)
+        notes += warn
+        found = cd.classify(contours)
+        if not found:
+            raise ValueError(f"{path.name} has no closed outline.")
+        for c in contours:
+            if c.closed:
+                continue
+            home = [g for g in found if cd.inside(c.pts[0][:2], g[0].flat())]
+            if not home:
+                raise ValueError(f"{path.name} has open lines outside the parts. Close them with edit_drawing "
+                                 "(join_near) or delete them first.")
+            notes.append("An open line inside a part was kept as a cut.")
+            home[-1][1].insert(0, c)
+        return found, path
+    if not part.outline:
+        raise ValueError(f"{part.name}: give an outline or a source_file.")
+    outer = part.outline.build()
+    if len(outer) != 1 or not outer[0].closed:
+        raise ValueError(f"{part.name}: the outline must be one closed shape.")
+    inner = []
+    for shape in part.cutouts:
+        new = shape.build()
+        for c in new:
+            c.outer = shape.type == "text" and c.outer
+        inner += new
+    for b in part.bolt_circles:
+        new = b.build()
+        for c in new:
+            c.outer = False
+        inner += new
+    return [(outer[0], inner)], None
+
+
+def check(outer, inner):
+    cd.check_part(outer, [c for c in inner if c.closed and not c.outer])
+
+
 @mcp.tool(annotations=WRITE)
 def create_drawing(filename: str | None = None, parts: list[Part] | None = None, process: Process | None = None,
-                   sheet: Sheet | None = None, gap: float | None = None,
-                   sort: Literal["left_to_right", "bottom_to_top"] | None = None,
-                   preset: str | None = None, use_sheet: bool = True, open_in_cypcut: bool = True) -> dict[str, Any]:
-    """Draw parts, add lead/kerf/micro-joint data, optionally nest them, and open them in CypCut.
+                   sheet: Sheet | None = None, gap: float | None = None, sort: Sort | None = None,
+                   ref: Ref | None = None, preset: str | None = None, use_sheet: bool = True,
+                   coedge_columns: int | None = None, file_format: Format = "lxd",
+                   open_in_cypcut: bool = True) -> dict[str, Any]:
+    """Draw parts or take them from a drawing, add cutting data, nest or array them, and open them in CypCut.
 
-    Without `sheet` all copies are laid out in rows in one file. With `sheet` parts are nested by their
-    bounding rectangles (not true-shape) and each sheet becomes its own file; only the first is opened.
-    Holes are written before their outline, so they are cut first. `gap` is the space between parts;
-    by default 5 mm or enough for the leads, whichever is larger. `sort` is the cutting order of the parts;
-    within a row, bottom_to_top starts from the sheet corner that parts are nested from.
     `preset` loads saved settings by name; anything else given here replaces that part of the preset.
     Without `parts` the drawing now open in CypCut is used, as it was last saved.
-    Set `use_sheet` to false to ignore the sheet of a preset.
+    Without `sheet` all copies are laid out in rows in one file. With `sheet` parts are nested by their
+    bounding rectangles (not true-shape) and each sheet becomes its own file; only the first is opened.
+    Set `use_sheet` to false to ignore the sheet of a preset. Holes are always cut before their outline.
+    `gap` is the space between parts; by default 5 mm or enough for the leads, whichever is larger.
+    `sort` is the cutting order of the parts (rows begin on the Ref side); `ref` is the docking point.
+    `coedge_columns` cuts one rectangular part in a grid of that many columns with shared lines.
+    lxd keeps Ref and order; use dxf only when asked.
     """
     cfg, notes = load_config(), []
-    process, sheet, sort, gap = use_preset(preset, cfg, process, sheet, sort, gap)
+    process, sheet, sort, gap, ref = use_preset(preset, cfg, process, sheet, sort, gap, ref)
     if not use_sheet:
         sheet = None
     saved = saved_quantity(preset, cfg)
     if not parts:
-        path = open_drawing(cfg)
-        parts = [Part(name=path.stem, source_dxf=str(path))]
-        filename = filename or f"{path.stem}_x{saved}"
+        path = open_drawing(cfg, original=True)
+        parts = [Part(name=path.stem, source_file=str(path))]
+        filename = filename or f"{safe_stem(path.stem)}_x{saved}"
     parts = [p if p.quantity else p.model_copy(update={"quantity": saved}) for p in parts]
-    filename = filename or f"{parts[0].name}_x{parts[0].quantity}"
+    filename = filename or f"{safe_stem(parts[0].name)}_x{parts[0].quantity}"
     settings = process.settings() if process else {}
-    groups = []       # (name, contours moved to origin, w, h, quantity)
+    ref = ref or ("bottom_right" if sheet and sheet.corner == "bottom_right" else "bottom_left")
+    groups, source = [], None       # (name, contours moved to origin, w, h, quantity)
     for part in parts:
-        if part.source_dxf:
-            if part.outline or part.cutouts or part.bolt_circles:
-                raise ValueError(f"{part.name}: use either source_dxf or shapes, not both.")
-            contours, warn = read_contours(find_file(part.source_dxf, cfg))
-            notes += warn
-            if any(not c.closed for c in contours):
-                raise ValueError(f"{part.source_dxf} has open contours; fix them first.")
-            found = cd.classify(contours)
-        else:
-            if not part.outline:
-                raise ValueError(f"{part.name}: give an outline or a source_dxf.")
-            outer = part.outline.build()
-            inner = [s.build() for s in part.cutouts]
-            for b in part.bolt_circles:
-                inner += b.build()
-            for c in inner:
-                c.outer = False
-            found = [(outer, inner)]
+        found, path = part_groups(part, cfg, notes)
+        source = source or path
         for outer, inner in found:
             try:
-                cd.check_part(outer, inner)
+                check(outer, inner)
             except ValueError as exc:
                 raise ValueError(f"{part.name}: {exc}") from None
             x, y, x1, y1 = outer.bbox()
             groups.append((part.name, [c.moved(-x, -y) for c in [*inner, outer]], x1 - x, y1 - y, part.quantity))
-    if not groups:
-        raise ValueError("No parts were given.")
     if sum(len(g[1]) * g[4] for g in groups) > MAX_CONTOURS:
         raise ValueError(f"More than {MAX_CONTOURS} contours in total.")
     reach = 0.0
     for _, contours, *_ in groups:
         for c in contours:
             cd.apply_process(c, settings, notes)
-        for key in ("LeadIn", "LeadOut"):
-            v = cd.get(contours[-1].tech, key, [])
+        for key_ in ("LeadIn", "LeadOut"):
+            v = cd.get(contours[-1].tech, key_, [])
             if v and v[0]:
                 reach = max(reach, v[3])
+        if cd.get(contours[-1].tech, "CornerRing", []):
+            reach = max(reach, settings["ring_cut"]["size"] if settings.get("ring_cut") else 8)
+    if coedge_columns:
+        if sheet and preset:
+            sheet = None
+        return finish_coedge(groups, coedge_columns, settings, sheet, ref, filename, cfg, file_format, source, notes,
+                             open_in_cypcut)
     default_gap = max(5.0, reach + 1)
     gap = default_gap if gap is None else gap
     if not 0 <= gap <= 1000:
         raise ValueError("gap must be between 0 and 1000 mm.")
     if gap < reach:
-        notes.append(f"The {gap:g} mm gap is smaller than the {reach:g} mm lead: leads may cut into neighbours.")
+        notes.append(f"The {gap:g} mm gap is smaller than the {reach:g} mm lead or loop: it may cut into neighbours.")
 
     if sheet:
         if sheet.margin < reach:
-            notes.append(f"The {sheet.margin:g} mm margin is smaller than the {reach:g} mm lead.")
+            notes.append(f"The {sheet.margin:g} mm margin is smaller than the {reach:g} mm lead or loop.")
         items = [(i, g[2], g[3]) for i, g in enumerate(groups) for _ in range(g[4])]
         if 2 * sheet.margin >= min(sheet.width, sheet.height):
             raise ValueError("The margin leaves no room on the sheet.")
@@ -415,104 +614,279 @@ def create_drawing(filename: str | None = None, parts: list[Part] | None = None,
             y += cd.math.ceil(qty / cols) * (h + gap)
         layout = [placed]
 
-    side = -1 if sheet and sheet.corner == "bottom_right" else 1
-
-    def order(t):
-        return (round(t[2], 3), side * t[1]) if sort == "bottom_to_top" else (round(t[1], 3), t[2])
-
-    files = []
+    files, write_notes = [], []
     for n, placed in enumerate(layout, 1):
-        drawing = []
-        for i, x, y, turned in sorted(placed, key=order):
-            _, contours, w, h, _ = groups[i]
-            drawing += [c.moved(x + (h if turned else 0), y, turned) for c in contours]
-        stem = filename[:-4] if filename.lower().endswith(".dxf") else filename
-        path = new_file(stem if len(layout) == 1 else f"{stem}_sheet{n}", cfg)
-        cd.save(drawing, path)
+        done = [[c.moved(x + (groups[i][3] if turned else 0), y, turned) for c in groups[i][1]]
+                for i, x, y, turned in placed]
+        at = cyplxd.ref_point(cd.total_box([c for g in done for c in g]), ref)
+        drawing = [c for g in ops.order(done, sort or "left_to_right", at) for c in g]
+        write_notes = []
+        path = write(drawing, filename if len(layout) == 1 else f"{filename}_sheet{n}", cfg, file_format, ref, source,
+                     write_notes)
         info = {"file_path": str(path), "parts": dict(Counter(groups[p[0]][0] for p in placed)),
                 "contours": len(drawing)}
         if sheet:
-            used = sum(abs(cd.area(c.flat())) * (1 if c.outer else -1) for c in drawing)
+            used = sum(abs(cd.area(c.flat())) * (1 if c.outer else -1) for c in drawing if c.closed)
             info["sheet_use_percent"] = round(100 * used / (sheet.width * sheet.height), 1)
-        else:
-            b = cd.total_box(drawing)
-            info["overall_size_mm"] = [round(b[2] - b[0], 3), round(b[3] - b[1], 3)]
+        b = cd.total_box(drawing)
+        info["overall_size_mm"] = [round(b[2] - b[0], 3), round(b[3] - b[1], 3)]
         files.append(info)
-    result: dict[str, Any] = {"files": files, "gap_mm": gap, "notes": tally(notes)}
+    result: dict[str, Any] = {"files": files, "gap_mm": gap, "ref": ref, "notes": tally(notes + write_notes)}
     if open_in_cypcut:
         result["cypcut"] = try_open(Path(files[0]["file_path"]), cfg)
     return result
 
 
-@mcp.tool(annotations=READ)
-def read_drawing(file_path: str) -> dict[str, Any]:
-    """List the contours of a DXF with index, role, size, lead, kerf and micro-joint data.
+def finish_coedge(groups, cols, settings, sheet, ref, filename, cfg, ext, source, notes, open_it):
+    if len(groups) != 1:
+        raise ValueError("Coedge works with one rectangular part at a time.")
+    name, contours, w, h, qty = groups[0]
+    outer = contours[-1]
+    if outer.circle or abs(abs(cd.area(outer.flat())) - w * h) > 0.01 * min(w, h):
+        raise ValueError("Coedge needs a plain rectangular outline without rounded corners.")
+    if qty % cols:
+        raise ValueError(f"{qty} parts do not fill a grid with {cols} columns.")
+    kerf = cd.get(outer.tech, "ToolCompensation", [0, 0.0])[1]
+    out, frame = ops.coedge(w, h, cols, qty // cols, kerf, contours[:-1])
+    cd.apply_process(frame, settings, notes)
+    for c in out:
+        if not c.closed:
+            c.tech["Channel"] = list(outer.tech.get("Channel", [(1070, 1)]))
+    drawing = [*out, frame]
+    b = cd.total_box(drawing)
+    if sheet and (b[2] - b[0] > sheet.width - 2 * sheet.margin or b[3] - b[1] > sheet.height - 2 * sheet.margin):
+        raise ValueError("The coedge grid does not fit on the sheet.")
+    notes.append("Coedge: holes first, then dividing lines, then the frame. Micro joints are on the frame only, so "
+                 "inner parts may drop when the frame is cut.")
+    path = write(drawing, filename, cfg, ext, ref, source, notes)
+    result: dict[str, Any] = {"files": [{"file_path": str(path), "parts": {name: qty}, "contours": len(drawing),
+                                         "overall_size_mm": [round(b[2] - b[0], 3), round(b[3] - b[1], 3)]}],
+                              "ref": ref, "notes": tally(notes)}
+    if open_it:
+        result["cypcut"] = try_open(path, cfg)
+    return result
 
-    Use the indexes in edit_drawing. Works on files made here and on DXF files saved from CypCut.
+
+@mcp.tool(annotations=READ)
+def read_drawing(file_path: str | None = None) -> dict[str, Any]:
+    """List the contours of a DXF or LXD with index, role, size and cutting data, in cutting order.
+
+    Without `file_path` it reads the drawing open in CypCut. Use the indexes in edit_drawing and measure.
     """
     cfg = load_config()
-    path = find_file(file_path, cfg)
-    contours, warn = read_contours(path)
+    path = pick(file_path, cfg)
+    contours, warn, ref = read_contours(path)
     if not contours:
         return {"file_path": str(path), "contours": [], "warnings": warn or ["The drawing is empty."]}
     for outer, inner in cd.classify(contours):
         try:
-            cd.check_part(outer, inner)
+            check(outer, inner)
         except ValueError as exc:
             warn.append(str(exc))
     if len(contours) > MAX_LISTED:
         warn.append(f"Only the first {MAX_LISTED} contours are listed.")
     b = cd.total_box(contours)
-    return {"file_path": str(path), "total": len(contours),
+    return {"file_path": str(path), "total": len(contours), "ref": ref,
             "outer": sum(c.closed and c.outer for c in contours),
             "inner": sum(c.closed and not c.outer for c in contours),
             "overall_size_mm": [round(b[2] - b[0], 3), round(b[3] - b[1], 3)],
             "contours": [cd.describe(c, i) for i, c in enumerate(contours[:MAX_LISTED])], "warnings": warn}
 
 
-@mcp.tool(annotations=WRITE)
-def edit_drawing(file_path: str, process: Process | None = None,
-                 apply_to: Literal["all", "outer", "inner"] = "all", indexes: list[int] | None = None,
-                 delete_indexes: list[int] = [], add_cutouts: list[Shape] = [],
-                 new_filename: str | None = None, preset: str | None = None, open_in_cypcut: bool = True) -> dict[str, Any]:
-    """Change an existing DXF and save it as a new file; the original stays as it is.
+@mcp.tool(annotations=READ)
+def measure(file_path: str | None = None, between: list[int] | None = None) -> dict[str, Any]:
+    """Measure a drawing: total cut length, pierces, net area, and the distance between two contours.
 
-    `process` changes only the settings given, on `indexes` if given, otherwise on `apply_to`.
-    `preset` loads the process of saved settings by name (its sheet is not used here).
-    `add_cutouts` uses the drawing's own coordinates; the new holes also get `process`.
+    Without `file_path` it measures the drawing open in CypCut. `between` takes two indexes from read_drawing.
+    """
+    path = pick(file_path, load_config())
+    contours, warn, _ = read_contours(path)
+    if not contours:
+        raise ValueError("The drawing is empty.")
+    b = cd.total_box(contours)
+    joints = sum(len([m for m in cd.marks(c) if m[2] != cd.COOL]) for c in contours)
+    out: dict[str, Any] = {
+        "file_path": str(path), "overall_size_mm": [round(b[2] - b[0], 3), round(b[3] - b[1], 3)],
+        "cut_length_mm": round(sum(c.length() for c in contours), 1), "pierces": len(contours) + joints,
+        "net_area_mm2": round(sum(abs(cd.area(c.flat())) * (1 if c.outer else -1) for c in contours if c.closed), 1),
+        "warnings": warn}
+    if between:
+        if len(between) != 2 or not all(0 <= i < len(contours) for i in between):
+            raise ValueError("between needs two contour indexes from read_drawing.")
+        p, q = (contours[i] for i in between)
+        out["distance_mm"] = round(min(cd.math.dist(z, cd.point_at(o, cd.nearest_pos(o, z)))
+                                       for c, o in ((p, q), (q, p)) for z in c.flat()), 3)
+        m, n = (ops.centre([c]) for c in (p, q))
+        out["between_centres_mm"] = {"x": round(n[0] - m[0], 3), "y": round(n[1] - m[1], 3),
+                                     "direct": round(cd.math.dist(m, n), 3)}
+    return out
+
+
+def run_op(op: Op, contours: list, chosen: list, notes: list) -> list:
+    """Apply one operation and return the new list of contours."""
+    def need(*names):
+        missing = [n for n in names if getattr(op, n) is None]
+        if missing:
+            raise ValueError(f"{op.do} needs: {', '.join(missing)}.")
+    ids = {id(c) for c in chosen}
+
+    def swap(fn):
+        return [fn(c) if id(c) in ids else c for c in contours]
+    if op.do == "add":
+        need("shape")
+        new = op.shape.build()
+        for c in new:
+            c.tech.setdefault("Channel", [(1070, 1)])
+        return new + contours
+    if not chosen:
+        raise ValueError(f"Nothing is selected for {op.do}.")
+    if op.do == "remove_duplicates":
+        kept = ops.remove_duplicates(chosen)
+        notes.append(f"{len(chosen) - len(kept)} duplicate(s) removed.")
+        gone = ids - {id(c) for c in kept}
+        return [c for c in contours if id(c) not in gone]
+    if op.do == "remove_small":
+        need("size")
+        left = [c for c in contours if id(c) not in ids or c.length() >= op.size]
+        notes.append(f"{len(contours) - len(left)} small contour(s) removed.")
+        return left
+    if op.do == "join_near":
+        before = sum(not c.closed for c in chosen)
+        joined = ops.join_near(chosen, op.size or 0.1)
+        notes.append(f"Open contours: {before} before, {sum(not c.closed for c in joined)} after.")
+        return joined + [c for c in contours if id(c) not in ids]
+    if op.do == "delete":
+        return [c for c in contours if id(c) not in ids]
+    if op.do == "reverse":
+        return swap(ops.reverse)
+    if op.do == "clear":
+        gone = {"lead": ["LeadIn", "LeadOut"], "compensation": ["ToolCompensation"], "ring_cut": ["CornerRing"]}
+        for c in chosen:
+            for w in (["lead", "micro_joints", "cooling", "compensation", "ring_cut"] if "all" in op.what else op.what):
+                for k in gone.get(w, []):
+                    c.tech.pop(k, None)
+                if w == "seal" and cd.seal_of(c):
+                    c.tech.pop("LeadOut", None)
+                if w in ("micro_joints", "cooling"):
+                    cd.set_marks(c, [m for m in cd.marks(c) if (m[2] == cd.COOL) != (w == "cooling")])
+        return contours
+    if op.do in ("fillet", "release"):
+        need("radius")
+        done = tight = 0
+
+        def corner(c):
+            nonlocal done, tight
+            new, a, b = getattr(ops, op.do)(c, op.radius)
+            done, tight = done + a, tight + b
+            return new
+        out = swap(corner)
+        notes.append(f"{op.do}: {done} corner(s) changed" + (f", {tight} too tight for this radius." if tight else "."))
+        return out
+    if op.do == "bridge":
+        need("width")
+        if len(chosen) != 2:
+            raise ValueError("A bridge needs exactly two contours: give their indexes in `on`.")
+        new = ops.bridge(*chosen, op.width, op.limit)
+        return [new if c is chosen[0] else c for c in contours if c is not chosen[1]]
+    box = cd.total_box(chosen)
+    if op.center is not None and len(op.center) != 2:
+        raise ValueError("center needs [x, y].")
+    mid = complex(*op.center) if op.center else complex((box[0] + box[2]) / 2, (box[1] + box[3]) / 2)
+    if op.do == "move":
+        return swap(lambda c: c.moved(op.dx, op.dy))
+    if op.do == "scale":
+        if (op.factor is None) == (op.to_width is None):
+            raise ValueError("scale needs either factor or to_width.")
+        k = op.factor or op.to_width / (box[2] - box[0])
+        notes.append("Leads, micro joints and compensation keep their size when a drawing is scaled.")
+        return swap(lambda c: c.mapped(complex(k), mid - mid * k))
+    if op.do == "rotate":
+        need("angle")
+        k = cmath.rect(1, cd.math.radians(op.angle))
+        return swap(lambda c: c.mapped(k, mid - mid * k))
+    if op.do == "mirror":
+        turn = 1 + 0j if op.axis == "left_right" else -1 + 0j
+        fixed = complex(2 * mid.real, 0) if op.axis == "left_right" else complex(0, 2 * mid.imag)
+        return swap(lambda c: c.mapped(turn, fixed, mirror=True))
+    if op.do == "array":
+        px, py = box[2] - box[0] + op.dx, box[3] - box[1] + op.dy
+        if op.columns * op.rows < 2:
+            raise ValueError("array needs columns or rows above 1.")
+        steps_ = [(i * px, j * py) for j in range(op.rows) for i in range(op.columns) if i or j]
+        extra = [c.moved(x, y) for x, y in steps_ for c in chosen]
+    else:       # circular_array
+        need("count")
+        total = 360.0 if op.angle is None else op.angle
+        step = total / (op.count if abs(total) == 360 else op.count - 1)
+        if not op.center:
+            raise ValueError("circular_array needs center.")
+        turns = [cmath.rect(1, cd.math.radians(step * i)) for i in range(1, op.count)]
+        extra = [c.mapped(k, mid - mid * k) for k in turns for c in chosen]
+    if len(contours) + len(extra) > MAX_CONTOURS:
+        raise ValueError(f"More than {MAX_CONTOURS} contours.")
+    return contours + extra
+
+
+@mcp.tool(annotations=WRITE)
+def edit_drawing(file_path: str | None = None, operations: list[Op] = [], process: Process | None = None,
+                 apply_to: Literal["all", "outer", "inner"] | list[int] = "all", sort: Sort | None = None,
+                 ref: Ref | None = None, preset: str | None = None, new_filename: str | None = None,
+                 file_format: Format = "lxd", open_in_cypcut: bool = True) -> dict[str, Any]:
+    """Run ribbon commands on a drawing and open the result as a new file; the original stays as it is.
+
+    Without `file_path` it works on the drawing open in CypCut, as last saved. `operations` run in order; indexes
+    always mean the numbers from read_drawing of the original file. Then `process` changes only the settings given,
+    on `apply_to`. `preset` loads the process, sort and ref of saved settings by name (not its sheet or quantity).
     """
     cfg, notes = load_config(), []
-    process = use_preset(preset, cfg, process)[0]
-    path = find_file(file_path, cfg)
-    contours, warn = read_contours(path)
-    bad = [i for i in [*(indexes or []), *delete_indexes] if not 0 <= i < len(contours)]
-    if bad:
-        raise ValueError(f"No contour with index {bad}; the drawing has 0 to {len(contours) - 1}.")
-    chosen = [c for i, c in enumerate(contours)
-              if (i in indexes if indexes is not None else apply_to == "all" or (apply_to == "outer") == c.outer)]
-    removed = {id(contours[i]) for i in delete_indexes}
-    contours = [c for c in contours if id(c) not in removed]
-    added = [s.build() for s in add_cutouts]
-    contours = added + contours
-    if not contours:
-        raise ValueError("Nothing would be left in the drawing.")
+    process, _, sort, _, ref = use_preset(preset, cfg, process, None, sort, None, ref)
+    path = pick(file_path, cfg)
+    contours, warn, old_ref = read_contours(path)
+    names: dict[int, list] = {i: [c] for i, c in enumerate(contours)}    # original index -> contours it became
+
+    def select(on):
+        if isinstance(on, list):
+            bad = [i for i in on if i not in names]
+            if bad:
+                raise ValueError(f"No contour with index {bad}; the drawing has 0 to {len(names) - 1}.")
+            wanted = [c for i in on for c in names[i]]
+            return [c for c in contours if any(c is w for w in wanted)]
+        return [c for c in contours if on == "all" or (c.closed and c.outer == (on == "outer"))]
+    for op in operations:
+        chosen = select(op.on) if op.do != "add" else []
+        before = list(contours)
+        contours = run_op(op, contours, chosen, notes)
+        if op.do in ("move", "scale", "rotate", "mirror", "fillet", "release"):     # same order, new objects
+            swap = {id(a): b for a, b in zip(before, contours)}
+            names = {i: [swap.get(id(c), c) for c in v] for i, v in names.items()}
+        elif op.do == "bridge":
+            new = [c for c in contours if not any(c is b for b in before)]
+            names = {i: new if any(c is x for c in v for x in chosen) else v for i, v in names.items()}
+        if not contours:
+            raise ValueError("Nothing would be left in the drawing.")
+        if any(o in ("bridge", "join_near", "add") for o in (op.do,)) or op.do == "delete":
+            cd.classify(contours)
     groups = cd.classify(contours)
-    if any(c.outer for c in added):
-        raise ValueError("A new cut-out lies outside every part.")
-    if added:
-        for outer, inner in groups:
-            if any(c is a for c in inner for a in added):
-                cd.check_part(outer, inner)
-    ids = {id(c) for c in [*chosen, *added]}
+    chosen = select(apply_to)
     for c in contours:
-        if c.closed:
-            settings = process.settings() if process and id(c) in ids else {}
-            cd.apply_process(c, settings, notes)
-    # Each part's holes stay in front of its outline.
-    ordered = [c for outer, inner in groups for c in [*inner, outer]] + [c for c in contours if not c.closed]
-    out = new_file(new_filename or path.stem, cfg)
-    cd.save(ordered, out)
-    result: dict[str, Any] = {"file_path": str(out), "contours": len(ordered), "changed": len(ids - removed),
+        cd.apply_process(c, process.settings() if process and any(c is x for x in chosen) else {}, notes)
+    for outer, inner in groups:
+        try:
+            check(outer, inner)
+        except ValueError as exc:
+            warn.append(f"Check the result: {exc}")
+    # Keep the order of the file, with each part's holes in front of its outline.
+    place = {id(c): i for i, c in enumerate(contours)}
+    parts = [sorted(inner, key=lambda c: place[id(c)]) + [outer] for outer, inner in groups]
+    parts.sort(key=lambda g: place[id(g[-1])])
+    ref = ref or old_ref or "bottom_left"
+    loose = [c for c in contours if not c.closed]
+    parts = ops.order(parts, sort or "as_is", cyplxd.ref_point(cd.total_box(contours), ref))
+    ordered = loose + [c for g in parts for c in g]
+    out = write(ordered, new_filename or f"{safe_stem(path.stem)}_edit", cfg, file_format, ref, path, notes)
+    b = cd.total_box(ordered)
+    result: dict[str, Any] = {"file_path": str(out), "contours": len(ordered), "ref": ref,
+                              "overall_size_mm": [round(b[2] - b[0], 3), round(b[3] - b[1], 3)],
                               "notes": tally(warn + notes)}
     if open_in_cypcut:
         result["cypcut"] = try_open(out, cfg)
@@ -524,7 +898,7 @@ def list_files() -> dict[str, Any]:
     """List DXF and LXD files in the allowed folders, newest first."""
     cfg = load_config()
     files = {p for r in [cfg["output_dir"], *cfg["allowed_dirs"]] if r.is_dir()
-             for p in r.glob("*") if p.is_file() and p.suffix.lower() in (".dxf", ".lxd")}
+             for p in r.glob("*") if p.is_file() and p.suffix.lower() in KINDS}
     newest = sorted(files, key=lambda p: p.stat().st_mtime, reverse=True)[:MAX_LISTED]
     return {"files": [{"path": str(p), "size_bytes": p.stat().st_size,
                        "modified": datetime.fromtimestamp(p.stat().st_mtime).isoformat(timespec="seconds")}
@@ -539,7 +913,7 @@ def list_presets() -> dict[str, Any]:
 
 @mcp.tool(annotations=ToolAnnotations(readOnlyHint=False, destructiveHint=True, openWorldHint=False))
 def save_preset(name: str, process: Process, sheet: Sheet | None = None,
-                sort: Literal["left_to_right", "bottom_to_top"] | None = None, gap: float | None = None,
+                sort: Sort | None = None, ref: Ref | None = None, gap: float | None = None,
                 quantity: int | None = None, description: str = "", replace: bool = False) -> dict[str, Any]:
     """Save settings under a name so any chat can use them. Give the complete settings.
 
@@ -547,7 +921,7 @@ def save_preset(name: str, process: Process, sheet: Sheet | None = None,
     """
     cfg = load_config()
     if not name.strip() or not key(name) or len(name) > 60:
-        raise ValueError("Give the settings a short name, for example 'إعدادات 2'.")
+        raise ValueError("Give the settings a short name, for example 'plan b'.")
     if any(key(n) == key(name) for n in all_presets(cfg)) and not replace:
         raise ValueError(f"{name!r} already exists. Ask the user before replacing it.")
     path = user_presets(cfg)
@@ -558,6 +932,8 @@ def save_preset(name: str, process: Process, sheet: Sheet | None = None,
         entry["sheet"] = sheet.model_dump()
     if sort:
         entry["sort"] = sort
+    if ref:
+        entry["ref"] = ref
     if gap is not None:
         entry["gap"] = gap
     if quantity is not None:
@@ -583,7 +959,7 @@ def try_open(path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
 def open_in_cypcut(file_path: str) -> dict[str, Any]:
     """Open a DXF or LXD in CypCut, using the running window when there is one."""
     cfg = load_config()
-    return cypcut_link.open_file(find_file(file_path, cfg, (".dxf", ".lxd")), cfg["exe"])
+    return cypcut_link.open_file(find_file(file_path, cfg, KINDS), cfg["exe"])
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 {
-  "إعدادات 1": {
-    "description": "8 قطع، Lead-in خط 6 مم 90°، بدون Lead-out، 2 Micro Joint × 3 مم متقابلين على الإطار الخارجي، تعويض 0.25، تبريد كل 100 مم، لوح 1500×3000 من الركن اليمين تحت، Bottom to Top",
+  "plan a": {
+    "description": "8 قطع، Lead-in خط 6 مم 90°، بدون Lead-out، 2 Micro Joint × 3 مم متقابلين على الإطار الخارجي، تعويض 0.25، تبريد كل 100 مم، لوح 1500×3000 من الركن اليمين تحت، Bottom to Top، Ref تحت على اليمين",
     "quantity": 8,
     "process": {
       "lead_in": {
@@ -24,6 +24,7 @@
       "allow_rotation": true,
       "corner": "bottom_right"
     },
-    "sort": "bottom_to_top"
+    "sort": "bottom_to_top",
+    "ref": "bottom_right"
   }
 }
