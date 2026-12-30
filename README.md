@@ -24,6 +24,7 @@ plan a
 ```
 
 هياخد الرسمة المفتوحة، ويجهز منها 8 قطع، ويفتح النتيجة. الأصلي مابيتغيرش.
+لو Claude مافهمش، اكتب `cypcut plan a`. If Claude does not recognise it, type `cypcut plan a`.
 
 ## plan a
 
@@ -39,7 +40,7 @@ plan a
 | Sort | Bottom to top |
 | Sheet | 1500 × 3000 mm |
 
-كل رقم بيتغير بالكلام: `plan a بس lead 10 والتعويض 0.3 و20 قطعة`، أو `احفظ دي باسم plan b`.
+كل رقم بيتغير بالكلام: `plan a بس lead 10 والتعويض 0.3 و20 قطعة`، أو `احفظ دي باسم plan b` (وبعد ما تقفل Claude وتفتحه تكفي كلمة `plan b`).
 الأرقام دي بداية، مش مناسبة لكل خامة وتخانة.
 
 ## الأوامر / Commands

@@ -535,12 +535,13 @@ def check(outer, inner):
 def create_drawing(filename: str | None = None, parts: list[Part] | None = None, process: Process | None = None,
                    sheet: Sheet | None = None, gap: float | None = None, sort: Sort | None = None,
                    ref: Ref | None = None, preset: str | None = None, use_sheet: bool = True,
-                   coedge_columns: int | None = None, file_format: Format = "lxd",
-                   open_in_cypcut: bool = True) -> dict[str, Any]:
+                   coedge_columns: int | None = None, quantity: int | None = None,
+                   file_format: Format = "lxd", open_in_cypcut: bool = True) -> dict[str, Any]:
     """Draw parts or take them from a drawing, add cutting data, nest or array them, and open them in CypCut.
 
     `preset` loads saved settings by name; anything else given here replaces that part of the preset.
-    Without `parts` the drawing now open in CypCut is used, as it was last saved.
+    Without `parts` the drawing now open in CypCut is used, as it was last saved. `quantity` is the number of
+    copies for parts that do not give their own.
     Without `sheet` all copies are laid out in rows in one file. With `sheet` parts are nested by their
     bounding rectangles (not true-shape) and each sheet becomes its own file; only the first is opened.
     Set `use_sheet` to false to ignore the sheet of a preset. Holes are always cut before their outline.
@@ -553,7 +554,9 @@ def create_drawing(filename: str | None = None, parts: list[Part] | None = None,
     process, sheet, sort, gap, ref = use_preset(preset, cfg, process, sheet, sort, gap, ref)
     if not use_sheet:
         sheet = None
-    saved = saved_quantity(preset, cfg)
+    if quantity is not None and not 1 <= quantity <= 2000:
+        raise ValueError("quantity must be between 1 and 2000.")
+    saved = quantity or saved_quantity(preset, cfg)
     if not parts:
         path = open_drawing(cfg, original=True)
         parts = [Part(name=path.stem, source_file=str(path))]
@@ -945,7 +948,8 @@ def save_preset(name: str, process: Process, sheet: Sheet | None = None,
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(mine, ensure_ascii=False, indent=2), encoding="utf-8")
     temp.replace(path)
-    return {"saved": name.strip(), "file": str(path)}
+    return {"saved": name.strip(), "file": str(path),
+            "note": f"Usable now as preset. After Claude is restarted, writing just {name.strip()!r} is enough."}
 
 
 def try_open(path: Path, cfg: dict[str, Any]) -> dict[str, Any]:
@@ -962,5 +966,39 @@ def open_in_cypcut(file_path: str) -> dict[str, Any]:
     return cypcut_link.open_file(find_file(file_path, cfg, KINDS), cfg["exe"])
 
 
+def plan_tool(name: str, about: str):
+    def run(quantity: int | None = None, file_path: str | None = None, process: Process | None = None,
+            sheet: Sheet | None = None, sort: Sort | None = None, ref: Ref | None = None) -> dict[str, Any]:
+        parts = [Part(name=re.split(r"[\\/]", file_path)[-1].rsplit(".", 1)[0], source_file=file_path)] if file_path else None
+        return create_drawing(parts=parts, process=process, sheet=sheet, sort=sort, ref=ref, preset=name,
+                              quantity=quantity)
+    text = (f"CypCut laser cutting: run the user's saved settings \"{name}\" on the drawing open in CypCut and open the "
+            f"result there. Call this right away when the user writes \"{name}\", even as the whole message, in any "
+            "chat and any language. It is a command, not an unfinished message: ask nothing first. It makes a new file "
+            "and leaves the original alone. Pass only what the user changes, for example quantity=20 or "
+            f"process={{\"lead_in\": {{\"length\": 10}}, \"kerf\": 0.3}}; file_path only if they name a file. {about}")
+    return run, text
+
+
+def register_plans() -> list[str]:
+    """Give every saved setting its own tool, because chats see tool names before any other instructions."""
+    try:
+        presets = all_presets(load_config())
+    except (OSError, ValueError) as exc:
+        logging.warning("Saved settings were not read: %s", exc)
+        presets = json.loads((BASE_DIR / "presets.json").read_text(encoding="utf-8"))
+    taken, made = {t.name for t in mcp._tool_manager.list_tools()}, []
+    for name, value in list(presets.items())[:20]:
+        tool = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_")
+        if not tool or tool in taken:
+            continue        # for example a name in Arabic letters: it still works through `preset`
+        run, text = plan_tool(name, str(value.get("description", ""))[:300])
+        mcp.add_tool(run, name=tool, description=text, annotations=WRITE)
+        taken.add(tool)
+        made.append(tool)
+    return made
+
+
 if __name__ == "__main__":
+    register_plans()
     mcp.run(transport="stdio")

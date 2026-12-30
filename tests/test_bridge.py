@@ -415,3 +415,23 @@ def test_measure():
     one(cut=[dict(type="circle", x=20, y=25, diameter=10), dict(type="circle", x=60, y=25, diameter=10)])
     m = s.measure("one.lxd", [0, 1]); assert m["distance_mm"] == pytest.approx(30, abs=.01) and m["between_centres_mm"]["x"] == 40
     assert m["cut_length_mm"] == pytest.approx(300 + 20 * math.pi, abs=.1)
+
+
+def test_every_plan_is_a_tool_of_its_own(cfg, monkeypatch):
+    import asyncio
+    s.save_preset("Plan B", s.Process(kerf=0.4), quantity=3); s.save_preset("خطة ج", s.Process(kerf=0.4))
+    made = s.register_plans()
+    try:
+        assert made == ["plan_a", "plan_b"]
+        tools = {t.name: t for t in asyncio.run(s.mcp.list_tools())}
+        assert '"plan a"' in tools["plan_a"].description and "process" in tools["plan_a"].inputSchema["properties"]
+        monkeypatch.setattr(s, "try_open", lambda *a: {"opened": True})
+        far = cfg.parent / "part one.dxf"; far.write_bytes(Path(s.create_drawing("one", [plate(quantity=1)], file_format="dxf", open_in_cypcut=False)["files"][0]["file_path"]).read_bytes())
+        monkeypatch.setattr(cypcut_link, "current_file", lambda: str(far))
+        def call(tool, **k): return json.loads(asyncio.run(s.mcp._tool_manager.call_tool(tool, k, convert_result=True))[0][0].text)
+        r = call("plan_a"); assert r["files"][0]["parts"] == {"part one": 8} and r["ref"] == "bottom_right"
+        r = call("plan_a", quantity=20, process={"lead_in": {"length": 10}}); assert r["files"][0]["parts"] == {"part one": 20}
+        assert cd.describe(load(r["files"][0]["file_path"])[2], 0)["lead_in"]["length_mm"] == 10
+        assert call("plan_b")["files"][0]["parts"] == {"part one": 3}
+    finally:
+        for t in made: s.mcp._tool_manager._tools.pop(t, None)
