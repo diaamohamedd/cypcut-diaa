@@ -13,7 +13,7 @@ An MCP server that lets Claude draw, nest and prepare DXF files for laser cuttin
 
 محتاج Windows وClaude Desktop وCypCut، ونت في أول تشغيل. اتجربت على CypCut 6.3.731.
 
-1. نزّل `cypcut.diaa.mcpb` من صفحة **Releases** ودوس عليه مرتين، وبعدها Install.
+1. [نزّل cypcut.diaa.mcpb / Download](https://github.com/diaamohamedd/cypcut-diaa/raw/main/cypcut.diaa.mcpb) ودوس عليه مرتين، وبعدها Install.
 2. اختار الفولدر اللي فيه ملفات DXF بتاعتك.
 3. افتح CypCut عادي (مش Run as administrator).
 4. اكتب لـ Claude: `إعدادات 1 على flange.dxf، 8 قطع`

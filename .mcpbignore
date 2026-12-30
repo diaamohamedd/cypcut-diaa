@@ -6,3 +6,4 @@ tests/
 .git/
 .gitignore
 .pytest_cache/
+*.mcpb
